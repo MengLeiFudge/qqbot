@@ -22,13 +22,14 @@ from .followup import FOLLOWUP_PROMPT, TOPIC_LIFETIME, Decision, Topic
 from .self_state import SelfState
 
 CHECK_IN_IDLE_SECONDS = 8 * 3600
-ACTIVITY_TOOLS = {"bilibili_watch", "lanling_write_file"}
+ACTIVITY_TOOLS = {"web_search", "bilibili_watch", "lanling_write_file", "yelin_write_file", "fengling_write_file"}
 ACTIVITY_INTENT = (
     "这是你安排给自己的空闲活动。做一件你感兴趣的事，完成后可以安静结束。"
-    "查找公开视频用 bilibili_search，选定后实际调用 bilibili_watch。想写点东西就调用 lanling_write_file，"
-    "只在自己的工作区用相对路径创建笔记，项目和配置请留给已有的明确任务。"
+    "用 tool_search 查找你能用的工具。用 web_search 探索公开资料，搜词只包含公开话题。"
+    "若可以看 B 站视频，先调用 bilibili_search，再实际调用 bilibili_watch。想写笔记时，查找自己的工作区写入工具，"
+    "用相对路径保存，项目和配置留给已有的明确任务。工具不可用时改做一件能完成的事。"
     "以成功的工具结果为准。视频搜索结果只是候选，阅读用实际取得的分镜和字幕。"
-    "写成的笔记可以留给自己。有真的值得分享的发现，再在这个私聊发一条自然消息，说明具体发现，视频附可打开的来源。"
+    "活动成果也可以留给自己。有值得分享的发现再在这个私聊发一条自然消息，公开资料附来源。"
     "这次活动独立于旧聊天。若已有新消息，先交给正常聊天处理。"
 )
 
@@ -371,8 +372,8 @@ class QQBotProactivePlugin(MaiBotPlugin):
                 sync_to_maisaka_history=True, maisaka_source_kind="guided_reply",
             )
             if not isinstance(receipt, Mapping) or receipt.get("sent") is not True:
-                raise RuntimeError("蓝铃的隔夜问候未收到成功回执")
-            self.ctx.logger.info("蓝铃隔夜问候已送达")
+                raise RuntimeError("隔夜问候未收到成功回执")
+            self.ctx.logger.info("隔夜问候已送达")
             return
         if decision.action != "continue":
             return
@@ -383,7 +384,7 @@ class QQBotProactivePlugin(MaiBotPlugin):
         result = await self.ctx.maisaka.proactive.trigger(
             stream_id,
             ACTIVITY_INTENT + "\n你给自己安排的事：" + decision.intent + share_anchor,
-            reason="蓝铃自己的空闲活动",
+            reason="自己的空闲活动",
         )
         if not isinstance(result, Mapping) or result.get("queued") is not True:
             raise RuntimeError("空闲活动任务没有确认入队")
@@ -443,6 +444,7 @@ class QQBotProactivePlugin(MaiBotPlugin):
         self_state = self._current_self_state()
         payload = {
             "now": datetime.now().astimezone().isoformat(),
+            "bot_name": await self.ctx.config.get("bot.nickname", ""),
             "can_check_in": can_check_in,
             "unanswered_turns": state.sent_turns,
             "latest_sender": "bot" if recent and _message_fact(recent[-1], state.stream_id)[1] == bot_qq else "owner",
@@ -626,10 +628,10 @@ class QQBotProactivePlugin(MaiBotPlugin):
             "item_type": "SystemMessageItem",
             "meta": {"item_id": uuid.uuid4().hex, "logical_turn_id": None, "timestamp": datetime.now().isoformat()},
             "parts": [{"type": "text", "text": (
-                "[蓝铃自己的安排]平时可以按自己的兴趣安排想看的公开视频、想写的东西和休息。"
+                "[自己的安排]平时可以按自己的兴趣安排想了解的话题、想写的东西和休息。"
                 "私聊空闲时会有机会完成一项实际活动，成果适合分享时再开口。"
-                "通过 tool_search 可以找到 schedule_private_followup，供已有约定到期时重新考虑；"
-                "同一私聊保留一个计划，可用 cancel 取消。收到新消息照常聊天。[/蓝铃自己的安排]"
+                "通过 tool_search 可以找到 schedule_private_followup，供已有约定到期时重新考虑。"
+                "同一私聊保留一个计划，可用 cancel 取消。收到新消息照常聊天。[/自己的安排]"
             ) + plan_rule}],
         }
         return {"action": "continue", "modified_kwargs": {

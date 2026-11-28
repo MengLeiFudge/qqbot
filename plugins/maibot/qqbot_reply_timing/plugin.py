@@ -4,9 +4,11 @@ from asyncio import CancelledError, create_task
 from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, ClassVar, cast
 
 import asyncio
+import json
 import time
 
 from maibot_sdk import Field, HookHandler, MaiBotPlugin, PluginConfigBase
@@ -17,6 +19,7 @@ from .reply_split import should_fold, split_reply
 MAX_PENDING_REPLIES = 128
 FIRST_SEGMENT_STORE_TIMEOUT = 3.0
 FOLDED_TYPING_LIMIT = 12.0
+MEME_INDEX = Path(__file__).resolve().parents[3] / "data/shared/meme_manager/meme_index.json"
 REPLY_STYLE = (
     "普通接话、问候和玩笑用一句或两句自然的短回复。语意连着的话用逗号连在同一句。"
     "确实有两个独立的聊天停顿时，用完整的句末标点或空行区分。"
@@ -343,6 +346,47 @@ class QQBotReplyTimingPlugin(MaiBotPlugin):
         }}}
         self.ctx.logger.info("已为本账号出站消息补齐 NapCat 连接标识")
         return {"action": "continue", "modified_kwargs": {**kwargs, "message": routed}}
+
+    @HookHandler(
+        "send_service.before_send", name="qqbot_reply_approved_emoji",
+        description="仅发送已审核的表情附件，保留同条文字、图片与提及",
+        mode=HookMode.BLOCKING, order=HookOrder.NORMAL, timeout_ms=3000, error_policy=ErrorPolicy.ABORT,
+    )
+    async def keep_approved_emoji(self, message: object = None, **kwargs: Any) -> dict[str, object]:
+        if not self._enabled() or not isinstance(message, Mapping) or message.get("platform") != "qq":
+            return {"action": "continue"}
+        parts = message.get("raw_message")
+        if not isinstance(parts, list) or not any(
+            isinstance(part, Mapping) and part.get("type") == "emoji" for part in parts
+        ):
+            return {"action": "continue"}
+
+        approved = set()
+        try:
+            index = json.loads(await asyncio.to_thread(MEME_INDEX.read_text, encoding="utf-8"))
+            categories = index["categories"]
+            approved = {
+                entry["sha256"] for entry in index["images"]
+                if entry.get("auto_send_enabled", True)
+                and categories.get(entry.get("category"), {}).get("auto_send_enabled", True)
+                and isinstance(entry.get("sha256"), str)
+            }
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            self.ctx.logger.warning("无法读取已审核表情索引，跳过表情附件: %s", type(exc).__name__)
+
+        filtered = [
+            part for part in parts
+            if not isinstance(part, Mapping) or part.get("type") != "emoji" or part.get("hash") in approved
+        ]
+        if len(filtered) == len(parts):
+            return {"action": "continue"}
+        if not filtered:
+            return {"action": "abort"}
+        return {"action": "continue", "modified_kwargs": {
+            **kwargs, "message": {**message, "raw_message": filtered, "is_emoji": any(
+                isinstance(part, Mapping) and part.get("type") == "emoji" for part in filtered
+            )},
+        }}
 
     def _latest_source(self, session_id: str, turn: ReplyTurn) -> tuple[str, float, str] | None:
         """群聊只让本轮发送者的补充取代首段，其他成员不撤销当前发送。"""

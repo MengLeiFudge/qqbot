@@ -1,5 +1,5 @@
 """用隔离 QQ 发送出口核对普通回复和后续自然段。"""
-from asyncio import timeout
+from asyncio import timeout, to_thread
 from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
@@ -99,7 +99,7 @@ class ShortReplyTests(IsolatedAsyncioTestCase):
         self.addCleanup(stack.close)
         for obj, key, value in (
             (timing, 'time', SimpleNamespace(monotonic=lambda: self.clock, time=lambda: self.wall_clock)),
-            (timing, 'asyncio', SimpleNamespace(sleep=self.sleep, timeout=timeout)),
+            (timing, 'asyncio', SimpleNamespace(sleep=self.sleep, timeout=timeout, to_thread=to_thread)),
             (send_service, 'asyncio', SimpleNamespace(sleep=self.sleep)),
             (send_service, '_get_runtime_manager', lambda: self),
             (self.context, 'get_runtime_manager', lambda: self),
@@ -167,7 +167,7 @@ class ShortReplyTests(IsolatedAsyncioTestCase):
         handlers = {
             'maisaka.reply.before_post_process': [self.timer.prepare_reply_breaks],
             'send_service.after_build_message': [self.timer.prepare_segment],
-            'send_service.before_send': [self.timer.prepare_route, self.timer.before_send],
+            'send_service.before_send': [self.timer.prepare_route, self.timer.keep_approved_emoji, self.timer.before_send],
             'send_service.after_send': [self.timer.after_send],
         }.get(name, [])
         for handler in handlers:
@@ -287,6 +287,24 @@ class ShortReplyTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.history, [self.text])
         self.assertEqual(list(self.stored), ['qq-1'])
         self.assertLessEqual(self.waits[0], timing.FOLDED_TYPING_LIMIT)
+
+    async def test_rich_reply_omits_unapproved_sticker_and_keeps_text_and_mentions(self):
+        message = {'platform': 'qq', 'raw_message': [
+            {'type': 'text', 'data': '我看到了。'},
+            {'type': 'at', 'data': '123456789'},
+            {'type': 'image', 'hash': 'photo'},
+            {'type': 'emoji', 'hash': 'approved'},
+            {'type': 'emoji', 'hash': 'unapproved'},
+        ]}
+        index = Mock()
+        index.read_text.return_value = (
+            '{"categories":{"happy":{}},"images":[{"category":"happy","sha256":"approved"}]}'
+        )
+        with patch.object(timing, 'MEME_INDEX', index):
+            result = await self.timer.keep_approved_emoji(message)
+            self.assertEqual(result['modified_kwargs']['message']['raw_message'], message['raw_message'][:-1])
+            result = await self.timer.keep_approved_emoji({'platform': 'qq', 'raw_message': message['raw_message'][-1:]})
+            self.assertEqual(result['action'], 'abort')
 
     async def test_activity_share_requires_fresh_success_and_allows_new_chat(self):
         plugin = QQBotProactivePlugin()

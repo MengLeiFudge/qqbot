@@ -36,6 +36,8 @@ NapCat 面板端口为 `6100+n`：云栖 6101、夜凛 6102、蓝铃 6103、风�
 
 四个账号的 `chat.reply_timing.planner_interrupt_max_consecutive_count` 均设为 `0`。聊天补充由本地 [`cpa_session`](../plugins/maibot/cpa_session/README.md) 和 [`qqbot_reply_timing`](../plugins/maibot/qqbot_reply_timing/README.md) 按本轮源消息或实际回复目标的发送者处理。维护时用同人连发、其他群友插话和首段已发三种情况核对实际重排队与发送记录。
 
+四个本机账号以 `reply_necessity` 判断接话，群聊活跃度 `0.4`，私聊活跃度 `1.0`。设 `no_action_backoff_base_seconds = 0` 后，Planner 决定不发言时，新消息仍可按正常评分进入规划。原生丰富回复和行为学习均已开启。各账号的活动和日程见 [QQBot 自身状态与空闲活动](../plugins/maibot/qqbot_proactive/README.md)。
+
 首次部署须由用户阅读并确认本实例 `EULA.md` 与 `PRIVACY.md`，通过框架原生机制保存同意标记；条款更新后重新确认，不复制其他实例的同意标记。后台入口无交互输入，未确认时保持待启动。
 
 ## 插件改动与热重载
