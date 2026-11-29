@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>表情审核</title>
+<style>
+  :root { color-scheme: dark; --bg:#131518; --panel:#1c1f24; --line:#2e333b; --text:#e9ebee; --muted:#969ea9; --accent:#6ea8fe; --warn:#f0a35e; --bad:#e06060; --good:#5fb98a; --lock:#b98ae0; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.55 "Microsoft YaHei",system-ui,sans-serif; }
+  header { position:sticky; top:0; z-index:20; background:rgba(19,21,24,.97); border-bottom:1px solid var(--line); padding:9px 15px; }
+  h1 { margin:0; font-size:15px; font-weight:600; display:inline-block; }
+  .stats { color:var(--muted); font-size:12px; margin-left:10px; }
+  .controls { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; align-items:center; }
+  select, button, input { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 9px; font:12px inherit; font-family:inherit; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.on { background:var(--accent); color:#08111f; font-weight:600; border-color:var(--accent); }
+  main { padding:10px 15px 40px; }
+  h2.cat-head { cursor: pointer; user-select: none; }
+h2.cat-head:hover { color: #fff; }
+h2 { font-size:12px; font-weight:600; margin:16px 0 6px; color:var(--accent); border-left:3px solid var(--accent); padding-left:7px; }
+  h2 span { color:var(--muted); font-weight:400; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:8px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; display:flex; flex-direction:column; transition:opacity .16s, transform .16s; }
+  .card.gone { opacity:0; transform:scale(.94); pointer-events:none; }
+  .thumb { width:100%; aspect-ratio:1/1; object-fit:contain; background:#0e1013; cursor:zoom-in; display:block; }
+  .meta { padding:6px 7px 5px; display:flex; flex-direction:column; gap:3px; }
+  .info { color:var(--muted); font-size:11px; display:flex; gap:8px; align-items:baseline; }
+  .score { color:var(--accent); font-weight:600; }
+  .why { color:var(--warn); font-size:11px; line-height:1.35; }
+  .why.risk { color:var(--bad); }
+  .why.new { color:#6cc2ff; }
+  .cap { font-size:12px; line-height:1.3; min-height:31px; }
+  .info { color:var(--muted); font-size:11px; display:flex; justify-content:space-between; gap:5px; }
+  .acts { display:flex; flex-wrap:wrap; gap:3px; padding:0 6px 6px; }
+  .acts button { flex:1; padding:4px 0; font-size:10px; }
+  .acts .cap-edit { color:var(--accent); }
+  .acts .reclass { color:var(--warn); }
+  .acts .keep { color:var(--good); }
+  .acts .priv { color:var(--lock); }
+  .acts .del { color:var(--bad); }
+  #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#2a2f37; color:var(--text); padding:7px 14px; border-radius:8px; font-size:12px; opacity:0; transition:opacity .2s; pointer-events:none; }
+  #toast.show { opacity:1; }
+  #picker { position:fixed; inset:0; background:rgba(0,0,0,.8); z-index:180; display:none; align-items:center; justify-content:center; padding:24px; }
+  #picker .box { background:var(--panel); border:1px solid var(--line); border-radius:10px; width:min(720px,92vw); max-height:82vh; display:flex; flex-direction:column; }
+  #picker .head { display:flex; justify-content:space-between; align-items:center; padding:9px 12px; border-bottom:1px solid var(--line); font-size:12px; }
+  #picker .list { padding:10px 12px 14px; overflow:auto; display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:6px; }
+  #picker .list button { text-align:left; padding:6px 8px; font-size:12px; }
+  #viewer { position:fixed; inset:0; background:rgba(0,0,0,.92); z-index:200; display:none; align-items:center; justify-content:center; flex-direction:column; gap:9px; padding:18px; }
+  #viewer img { max-width:94vw; max-height:84vh; object-fit:contain; }
+  #viewer .bar { color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>表情图库</h1><span class="stats" id="stats">加载中…</span>
+  <div class="controls">
+    <select id="view">
+      <option value="all">全部图片</option>
+      <option value="lib">只看在库</option>
+      <option value="arc">只看归档</option>
+      <option value="new">只看待批准</option>
+      <option value="review">只看风控待审</option>
+    </select>
+    <select id="cat"><option value="">全部分类</option></select>
+    <input id="q" type="search" placeholder="搜描述 / 文件名">
+
+  </div>
+</header>
+<main id="main"></main>
+<div id="toast"></div>
+<div id="picker"><div class="box"><div class="head">这张应该放哪个分类？<button id="picker-close">取消</button></div><div class="list" id="picker-list"></div></div></div>
+<div id="viewer"><img id="viewer-img" alt=""><div class="bar" id="viewer-bar"></div></div>
+
+<script>
+const NORMAL_REASONS = new Set(['over_quota', 'replaced_by_new', 'lost_to_library', 'lost_boundary_rank']);
+const REASON_LABELS = {
+  unfit: '模型判不合格',
+  over_quota: '分类满了',
+  replaced_by_new: '分类满了',
+  lost_to_library: '分类满了',
+  lost_boundary_rank: '分类满了',
+  duplicate_image: '重复',
+  duplicate_caption: '同款重复',
+  duplicate_after_merge: '合并时重复',
+  category_retired: '旧分类并入通用',
+  risk: '风控待审',
+  low_score: '分数太低',
+};
+const state = { items: [], view: 'all', cat: '', q: '', categories: [], rules: {}, labels: {}, quotas: {}, private: 'private_suggestive', collapsed: JSON.parse(localStorage.getItem('memeCollapsed') || '[]') };
+
+function labelOf(cat) {
+  return (state.labels && state.labels[cat]) || cat;
+}
+
+async function load() {
+  const res = await fetch('/data');
+  const data = await res.json();
+  state.items = data.items;
+  state.categories = data.categories;
+  state.private = data.private;
+  state.rules = data.rules || {};
+  state.labels = data.labels || {};
+  state.quotas = data.quotas || {};
+  const sel = document.getElementById('cat');
+  const current = sel.value;
+  sel.textContent = '';
+  const all = document.createElement('option');
+  all.value = ''; all.textContent = '全部分类';
+  sel.appendChild(all);
+  const cats = (state.categories || []).slice().sort();
+  for (const cat of cats) {
+    const opt = document.createElement('option');
+    opt.value = cat; opt.textContent = labelOf(cat);
+    sel.appendChild(opt);
+  }
+  sel.value = current;
+  state.cat = current;
+  render();
+}
+
+function isReview(item) {
+  if (item.st === 'rev') return true;
+  return item.st === 'arc' && !NORMAL_REASONS.has(item.r);
+}
+
+function matches(item) {
+  if (state.view === 'new' && item.st !== 'new') return false;
+  if (state.view === 'review' && !isReview(item)) return false;
+  if (state.view === 'arc' && item.st !== 'arc') return false;
+  if (state.view === 'lib' && item.st !== 'lib') return false;
+  if (state.cat && item.c !== state.cat) return false;
+  if (state.q) {
+    const needle = state.q.toLowerCase();
+    if (!((item.t || '') + ' ' + item.f + ' ' + item.c + ' ' + labelOf(item.c)).toLowerCase().includes(needle)) return false;
+  }
+  return true;
+}
+
+function toast(text) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(el._timer);
+  el._timer = setTimeout(() => el.classList.remove('show'), 1600);
+}
+
+function removeCard(key) {
+  const el = document.querySelector('.card[data-key="' + CSS.escape(key) + '"]');
+  if (!el) return;
+  el.classList.add('gone');
+  setTimeout(() => { el.remove(); updateStats(); }, 170);
+  state.items = state.items.filter((item) => item.k !== key);
+}
+
+async function act(item, action, extra) {
+  const body = Object.assign({ k: item.k, action }, extra || {});
+  let res;
+  try {
+    res = await fetch('/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch (err) {
+    toast('服务没响应，检查一下终端');
+    return null;
+  }
+  return await res.json();
+}
+
+async function onApprove(item) {
+  removeCard(item.k);
+  const data = await act(item, 'approve');
+  if (!data) return;
+  if (data.outcome === 'approved') {
+    toast('已批准，进入图库');
+  } else {
+    toast('批准失败：' + data.outcome);
+    load();
+  }
+}
+
+async function onDelete(item) {
+  removeCard(item.k);
+  const data = await act(item, 'delete');
+  if (!data) return;
+  if (data.outcome === 'deleted') {
+    toast('已删除');
+  } else {
+    toast('删除失败：' + data.outcome);
+    load();
+  }
+}
+
+async function onPrivate(item) {
+  removeCard(item.k);
+  const data = await act(item, 'private', { rule: 'sexual_suggestive' });
+  if (!data) return;
+  if (data.outcome === 'moved' || data.outcome === 'already-private') {
+    toast('已移到私密分类');
+  } else {
+    toast('迁移失败：' + data.outcome);
+    load();
+  }
+}
+
+async function onRestore(item) {
+  removeCard(item.k);
+  const data = await act(item, 'restore');
+  if (!data) return;
+  if (data.outcome === 'queued' || data.outcome === 'restored') {
+    toast('已放回图库，后台自动归档');
+  } else {
+    toast('恢复失败：' + data.outcome);
+    load();
+  }
+}
+
+async function onEditCaption(item) {
+  const next = prompt('描述改成什么？（留空取消）', item.t || item.f);
+  if (next === null) return;
+  const text = next.trim();
+  if (!text) return;
+  const data = await act(item, 'caption', { text });
+  if (!data || data.outcome !== 'saved') {
+    toast('保存失败：' + (data && data.outcome));
+    return;
+  }
+  item.t = text;
+  const cap = document.querySelector('.card[data-key="' + CSS.escape(item.k) + '"] .cap');
+  if (cap) cap.textContent = text;
+  toast('描述已保存');
+}
+
+let pickerItem = null;
+
+function onReclassify(item) {
+  pickerItem = item;
+  const list = document.getElementById('picker-list');
+  list.textContent = '';
+  for (const cat of state.categories) {
+    const btn = document.createElement('button');
+    btn.textContent = cat === item.c ? labelOf(cat) + '（当前）' : labelOf(cat);
+    btn.disabled = cat === item.c;
+    btn.addEventListener('click', () => doMove(item, cat));
+    list.appendChild(btn);
+  }
+  document.getElementById('picker').style.display = 'flex';
+}
+
+function closePicker() {
+  document.getElementById('picker').style.display = 'none';
+  pickerItem = null;
+}
+
+async function doMove(item, target) {
+  closePicker();
+  const data = await act(item, 'move', { target });
+  if (!data) return;
+  if (data.outcome === 'moved' || data.outcome === 'same') {
+    toast('已移到 ' + labelOf(target));
+    load();
+  } else {
+    toast('移动失败：' + data.outcome);
+  }
+}
+
+document.getElementById('picker-close').addEventListener('click', closePicker);
+document.getElementById('picker').addEventListener('click', (event) => {
+  if (event.target.id === 'picker') closePicker();
+});
+
+function openViewer(item) {
+  document.getElementById('viewer-img').src = '/img?k=' + encodeURIComponent(item.k);
+  const scoreLine = item.s
+    ? item.s + '分' + (item.b > 0 ? ' ＋新鲜 ' + item.b + ' ＝ 排名 ' + (item.rk || item.s) : '')
+    : '未打分';
+  document.getElementById('viewer-bar').textContent = [labelOf(item.c), item.t || item.f, scoreLine].join(' · ');
+  document.getElementById('viewer').style.display = 'flex';
+}
+
+function card(item) {
+  const el = document.createElement('div');
+  el.className = 'card';
+  el.dataset.key = item.k;
+
+  const img = document.createElement('img');
+  img.className = 'thumb';
+  img.loading = 'lazy';
+  img.src = '/thumb?k=' + encodeURIComponent(item.k);
+  img.alt = item.f;
+  img.addEventListener('click', () => openViewer(item));
+  el.appendChild(img);
+
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  const cap = document.createElement('div');
+  cap.className = 'cap';
+  cap.textContent = item.t || item.f;
+  cap.title = '点一下改描述';
+  cap.style.cursor = 'pointer';
+  cap.addEventListener('click', () => onEditCaption(item));
+  meta.appendChild(cap);
+  const info = document.createElement('div');
+  info.className = 'info';
+  const cat = document.createElement('span');
+  cat.textContent = labelOf(item.c);
+  const score = document.createElement('span');
+  score.className = 'score';
+  if (item.s) {
+    score.textContent = item.s + ' +' + (item.b || 0);
+    score.title = '总分 ' + item.s + (item.b > 0 ? ' ＋新鲜加成 ' + item.b : '') + ' ＝ 排名 ' + (item.rk || item.s);
+  } else {
+    score.textContent = '无分';
+  }
+  info.append(cat, score);
+  meta.appendChild(info);
+  const whyText = item.st === 'rev'
+    ? '风控：' + (state.rules[item.rule] || item.rule || '待审')
+    : item.st === 'new'
+      ? '还没批准，批了才能用'
+      : item.st === 'arc'
+        ? (REASON_LABELS[item.r] || item.r || '未知')
+        : '';
+  if (whyText) {
+    const why = document.createElement('div');
+    why.className = item.st === 'rev' ? 'why risk' : item.st === 'new' ? 'why new' : 'why';
+    why.textContent = whyText;
+    meta.appendChild(why);
+  }
+  el.appendChild(meta);
+
+  const acts = document.createElement('div');
+  acts.className = 'acts';
+  const make = (label, cls, handler) => {
+    const btn = document.createElement('button');
+    btn.className = cls;
+    btn.textContent = label;
+    btn.addEventListener('click', handler);
+    return btn;
+  };
+  if (item.st === 'new') {
+    acts.append(make('批准入库', 'keep', () => onApprove(item)), make('删除', 'del', () => onDelete(item)));
+  } else {
+    acts.append(make('描述', 'cap-edit', () => onEditCaption(item)), make('换分类', 'reclass', () => onReclassify(item)));
+    if (item.st === 'lib') {
+      acts.append(make('私密', 'priv', () => onPrivate(item)), make('删除', 'del', () => onDelete(item)));
+    } else {
+      acts.append(make('恢复', 'keep', () => onRestore(item)), make('私密', 'priv', () => onPrivate(item)), make('删除', 'del', () => onDelete(item)));
+    }
+  }
+  el.appendChild(acts);
+  return el;
+}
+
+function tierOf(cat) {
+  const q = (state.quotas || {})[cat] || 0;
+  if (q >= 20) return 1;
+  if (q >= 12) return 2;
+  return 3;
+}
+
+function updateStats() {
+  const lib = state.items.filter((i) => i.st === 'lib').length;
+  const review = state.items.filter(isReview).length;
+  const arcs = state.items.filter((i) => i.st === 'arc').length;
+  const shown = state.items.filter(matches).length;
+  const pending = state.items.filter((i) => i.st === 'new').length;
+  document.getElementById('stats').textContent = '显示 ' + shown + ' · 在库 ' + lib + ' · 待批准 ' + pending + ' · 归档 ' + arcs + ' · 待审 ' + review;
+}
+
+function render() {
+  const main = document.getElementById('main');
+  main.textContent = '';
+  const shown = state.items.filter(matches);
+  const byCat = new Map();
+  for (const item of shown) {
+    if (!byCat.has(item.c)) byCat.set(item.c, []);
+    byCat.get(item.c).push(item);
+  }
+  const cats = [...byCat.keys()].sort((a, b) => {
+    const ta = tierOf(a), tb = tierOf(b);
+    if (ta !== tb) return ta - tb;
+    return labelOf(a).localeCompare(labelOf(b), 'zh');
+  });
+  for (const cat of cats) {
+    const collapsed = (state.collapsed || []).includes(cat);
+    const list = byCat.get(cat).sort((a, b) => (b.rk || b.s) - (a.rk || a.s));
+    const quota = (state.quotas || {})[cat] || 0;
+    const tier = tierOf(cat);
+    const h = document.createElement('h2');
+    h.className = 'cat-head';
+    const name = document.createElement('b');
+    name.textContent = (collapsed ? '▶ ' : '▼ ') + labelOf(cat);
+    h.appendChild(name);
+    const span = document.createElement('span');
+    const libCount = list.filter((i) => i.st === 'lib').length;
+    const arcCount = list.length - libCount;
+    span.textContent = tier + ' 级 · ' + libCount + ' / ' + quota + (arcCount ? ' · 归档 ' + arcCount : '');
+    h.appendChild(span);
+    h.addEventListener('click', () => {
+      const set = new Set(state.collapsed);
+      if (set.has(cat)) set.delete(cat); else set.add(cat);
+      state.collapsed = [...set];
+      localStorage.setItem('memeCollapsed', JSON.stringify(state.collapsed));
+      render();
+    });
+    main.appendChild(h);
+    if (collapsed) continue;
+    const grid = document.createElement('div');
+    grid.className = 'grid';
+    for (const item of list) grid.appendChild(card(item));
+    main.appendChild(grid);
+  }
+  if (!shown.length) {
+    const empty = document.createElement('p');
+    empty.style.color = '#969ea9';
+    empty.textContent = '这个条件下没有图片。';
+    main.appendChild(empty);
+  }
+  updateStats();
+}
+
+document.getElementById('view').addEventListener('change', (e) => { state.view = e.target.value; render(); });
+document.getElementById('cat').addEventListener('change', (e) => { state.cat = e.target.value; render(); });
+document.getElementById('q').addEventListener('input', (e) => { state.q = e.target.value.trim(); render(); });
+document.getElementById('viewer').addEventListener('click', () => { document.getElementById('viewer').style.display = 'none'; });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.getElementById('viewer').style.display = 'none';
+});
+
+load();
+</script>
+</body>
+</html>

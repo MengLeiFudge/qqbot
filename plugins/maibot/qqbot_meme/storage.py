@@ -64,23 +64,23 @@ class MemeStore:
         self.legacy_descriptions_path = self.root / "memes_data.json"
         self.defaults_root = Path(defaults_root) if defaults_root else None
         self.memes_dir.mkdir(parents=True, exist_ok=True)
-        with self._transaction():
+        with self.transaction():
             if not self.index_path.is_file():
                 self._save_unlocked(self._scan_index())
 
     def load_index(self) -> dict[str, Any]:
-        with self._transaction():
+        with self.transaction():
             return self._load_unlocked()
 
     def save_index(self, index: dict[str, Any]) -> None:
-        with self._transaction():
+        with self.transaction():
             self._save_unlocked(index)
 
     def categories(self) -> dict[str, dict[str, Any]]:
         return self.load_index()["categories"]
 
     def category_counts(self) -> dict[str, int]:
-        with self._transaction():
+        with self.transaction():
             counts = {name: 0 for name in self._load_unlocked()["categories"]}
             for path in self.iter_images():
                 counts[path.parent.name] = counts.get(path.parent.name, 0) + 1
@@ -94,7 +94,7 @@ class MemeStore:
         )
 
     def grouped_files(self) -> dict[str, list[str]]:
-        with self._transaction():
+        with self.transaction():
             grouped = {name: [] for name in self._load_unlocked()["categories"]}
             for path in self.iter_images():
                 grouped.setdefault(path.parent.name, []).append(path.name)
@@ -104,7 +104,7 @@ class MemeStore:
         """Select one enabled local image using index metadata without external model calls."""
         category = self._safe_category(category)
         normalized_text = text.casefold()
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             category_metadata = index["categories"].get(category)
             if not isinstance(category_metadata, dict) or category_metadata.get("auto_send_enabled", True) is False:
@@ -167,7 +167,7 @@ class MemeStore:
         if len(content) > MAX_IMAGE_BYTES:
             raise ValueError("图片超过 20 MiB 限制")
         suffix = self._image_suffix(filename, content)
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             if category not in index["categories"]:
                 raise ValueError(f"不存在的表情类别：{category}")
@@ -180,7 +180,7 @@ class MemeStore:
             stem = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(filename).stem).strip("._") or str(int(time.time()))
             target = self._available_path(category_dir / f"{stem}{suffix}")
             self._atomic_bytes(target, content)
-            index["images"].append(self._image_entry(category, target))
+            index["images"].append(self.image_entry(category, target))
             self._save_unlocked(index)
             return target
 
@@ -189,7 +189,7 @@ class MemeStore:
         category = self._safe_category(category)
         filename = Path(filename).name
         temporary = Path(temporary)
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             if category not in index["categories"]:
                 raise ValueError(f"不存在的表情类别：{category}")
@@ -205,13 +205,13 @@ class MemeStore:
                 for item in index["images"]
                 if not (item.get("category") == category and item.get("filename") == filename)
             ]
-            index["images"].append(self._image_entry(category, target))
+            index["images"].append(self.image_entry(category, target))
             self._save_unlocked(index)
             return target
 
     def clear_category(self, category: str) -> int:
         category = self._safe_category(category)
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             if category not in index["categories"]:
                 raise ValueError(f"不存在的表情类别：{category}")
@@ -223,7 +223,7 @@ class MemeStore:
             return len(paths)
 
     def clear_all(self) -> int:
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             paths = self.iter_images()
             for path in paths:
@@ -234,7 +234,7 @@ class MemeStore:
 
     def delete_category(self, category: str) -> int:
         category = self._safe_category(category)
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             if category not in index["categories"] and not (self.memes_dir / category).is_dir():
                 raise ValueError(f"不存在的表情类别：{category}")
@@ -247,7 +247,7 @@ class MemeStore:
 
     def remove_category_config(self, category: str) -> None:
         category = self._safe_category(category)
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             if category not in index["categories"]:
                 raise ValueError(f"不存在的表情类别：{category}")
@@ -256,7 +256,7 @@ class MemeStore:
 
     def ensure_category(self, category: str, description: str = "请添加描述") -> None:
         category = self._safe_category(category)
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             index["categories"].setdefault(category, self._category_payload(category, description))
             (self.memes_dir / category).mkdir(parents=True, exist_ok=True)
@@ -264,7 +264,7 @@ class MemeStore:
 
     def rename_category(self, old_name: str, new_name: str) -> None:
         old_name, new_name = self._safe_category(old_name), self._safe_category(new_name)
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             if old_name not in index["categories"] or new_name in index["categories"]:
                 raise ValueError("源类别不存在或目标类别已存在")
@@ -281,7 +281,7 @@ class MemeStore:
 
     def update_category(self, category: str, metadata: dict[str, Any]) -> None:
         category = self._safe_category(category)
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             payload = index["categories"].setdefault(category, self._category_payload(category, ""))
             for key in ("label", "description", "use_cases", "avoid_when", "auto_send_enabled"):
@@ -292,7 +292,7 @@ class MemeStore:
 
     def update_image(self, category: str, filename: str, metadata: dict[str, Any]) -> dict[str, Any]:
         category, filename = self._safe_category(category), Path(filename).name
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             entry = next(
                 (
@@ -315,7 +315,7 @@ class MemeStore:
 
     def delete_image(self, category: str, filename: str) -> bool:
         category, filename = self._safe_category(category), Path(filename).name
-        with self._transaction():
+        with self.transaction():
             path = self.memes_dir / category / filename
             if not path.is_file() or path.suffix.lower() not in IMAGE_EXTENSIONS:
                 return False
@@ -331,7 +331,7 @@ class MemeStore:
 
     def transfer_images(self, source: str, target: str, filenames: Iterable[str], *, copy: bool) -> dict[str, list[str]]:
         source, target = self._safe_category(source), self._safe_category(target)
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             index["categories"].setdefault(target, self._category_payload(target, "请添加描述"))
             target_dir = self.memes_dir / target
@@ -353,13 +353,13 @@ class MemeStore:
                         for item in index["images"]
                         if not (item.get("category") == source and item.get("filename") == name)
                     ]
-                index["images"].append(self._image_entry(target, target_path))
+                index["images"].append(self.image_entry(target, target_path))
                 result["processed"].append(name)
             self._save_unlocked(index)
             return result
 
     def delete_image_metadata_only(self, category: str, filename: str) -> None:
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             index["images"] = [
                 item
@@ -414,7 +414,8 @@ class MemeStore:
             temporary.unlink(missing_ok=True)
 
     @contextmanager
-    def _transaction(self) -> Iterator[None]:
+    def transaction(self) -> Iterator[None]:
+        """Hold the shared index lock across a complete library operation."""
         key = str(self.index_path.resolve())
         with _PROCESS_LOCKS_GUARD:
             process_lock = _PROCESS_LOCKS.setdefault(key, threading.RLock())
@@ -431,15 +432,14 @@ class MemeStore:
                     depths[key] -= 1
                 return
             self.root.mkdir(parents=True, exist_ok=True)
-            lock_handle = self.lock_path.open("a+b")
-            try:
+            with self.lock_path.open("a+b") as lock_handle:
                 self._lock_file(lock_handle)
-                depths[key] = 1
-                yield
-            finally:
-                depths.pop(key, None)
-                self._unlock_file(lock_handle)
-                lock_handle.close()
+                try:
+                    depths[key] = 1
+                    yield
+                finally:
+                    depths.pop(key, None)
+                    self._unlock_file(lock_handle)
 
     @staticmethod
     def _lock_file(handle: Any) -> None:
@@ -479,7 +479,7 @@ class MemeStore:
         for directory in self.memes_dir.iterdir():
             if directory.is_dir():
                 categories.setdefault(directory.name, self._category_payload(directory.name, "请添加描述"))
-        images = [self._image_entry(path.parent.name, path) for path in self.iter_images()]
+        images = [self.image_entry(path.parent.name, path) for path in self.iter_images()]
         return {"schema_version": 1, "source": "maibot_qqbot_meme", "categories": categories, "images": images}
 
     def _normalize(self, raw: object) -> dict[str, Any]:
@@ -537,7 +537,7 @@ class MemeStore:
             "auto_send_enabled": True,
         }
 
-    def _image_entry(self, category: str, path: Path) -> dict[str, Any]:
+    def image_entry(self, category: str, path: Path) -> dict[str, Any]:
         digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
         return {
             "id": f"{category}-{path.stem}-{digest[:8]}",
@@ -556,14 +556,14 @@ class MemeStore:
         }
 
     def _upsert_path(self, category: str, path: Path) -> None:
-        with self._transaction():
+        with self.transaction():
             index = self._load_unlocked()
             index["images"] = [
                 item
                 for item in index["images"]
                 if not (item.get("category") == category and item.get("filename") == path.name)
             ]
-            index["images"].append(self._image_entry(category, path))
+            index["images"].append(self.image_entry(category, path))
             self._save_unlocked(index)
 
     @staticmethod
