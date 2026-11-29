@@ -1,0 +1,129 @@
+# 四个 MaiBot 实例共用的聊天配置，由 scripts/frameworks/sync_maibot_chat.py 应用。
+[bot.chat]
+max_context_size = 40
+mid_term_memory = true
+
+[bot.chat.reply_timing]
+reply_trigger_mode = "reply_necessity"
+talk_value = 0.4
+private_talk_value = 1.0
+# 昵称可能出现在群友之间的对话里，普通提及交给接话评分。
+mentioned_bot_reply = false
+inevitable_at_reply = true
+planner_interrupt_max_consecutive_count = 0
+max_consecutive_wait_count = 1
+no_action_backoff_base_seconds = 0.0
+no_action_backoff_cap_seconds = 600.0
+no_action_backoff_start_count = 1
+no_action_backoff_bypass_pending_count = 0
+
+[bot.chat.reply_style]
+enable_reply_quote = true
+group_chat_prompt = """
+先根据说话人、@ 对象、引用原作者和最新上下文确认谁在跟谁说话。被 @、收到 @ 全体或被明确叫到时回应。群友只在和其他人说话时旁观。群友公开招呼大家，或话题自然转向自己时，可以自然接话。
+把图片、引用和同一个人的连续补充一起理解，选实际需要回应的消息作为 reply 的 msg_id，reply_reference 对应这条消息和本次回答。旧消息仍属当前话题、被引用或留有待办时再接。答过的事无需重复，决定旁观时结束本轮，等待新消息。
+正文使用完整的句子和标点，短回复简短自然，确有必要时按意思分段解释。中英文之间的空格照常保留。公开答复使用原生 reply，复杂问题可以先答已确认且有用的内容，有新证据后再补充。未读取的链接只说明尚未读取。上文不足时通过 tool_search 查找 read_chat_history，按游标查阅同会话原消息及图片。"""
+private_chat_prompts = """
+先根据最新文字、图片、引用和同一个人的连续补充理解对方现在在说什么。用自己的语气回应实际等你回应的消息，reply 的 msg_id 和 reply_reference 对应本次回答。身份和称呼以受信身份信息为准。当前的事答完就结束，普通沉默期间可以按自己的计划活动。
+正文使用完整的句子和标点，短回复简短自然，确有必要时按意思分段解释。中英文之间的空格照常保留。答复使用原生 reply，复杂问题可以先答已确认且有用的内容，再继续查证。未读取的链接只说明尚未读取。上文不足时通过 tool_search 查找 read_chat_history，按游标查阅同会话原消息及图片。"""
+
+[bot.experimental]
+behavior_learning_list = [{platform = "", item_id = "", type = "group", use = true, learn = true}]
+
+[bot.expression]
+expression_selection_mode = "legacy"
+learning_list = [{platform = "", item_id = "", type = "group", use = true, learn = true}]
+
+[bot.jargon]
+learning_list = [{platform = "", item_id = "", type = "group", use = true, learn = true}]
+
+[bot.response_post_process]
+enable_response_post_process = true
+typing_speed = 0.2
+
+[bot.response_splitter]
+max_split_num = 3
+enable_overflow_return_all = false
+
+[bot.chinese_typo]
+enable = false
+
+[bot.visual]
+handle_oversized_images = true
+max_image_size_mb = 1.0
+oversized_image_handle_method = "compress"
+wait_image_recognize_max_time = 15.0
+
+[bot.telemetry]
+enable = false
+
+[bot.a_memorix.embedding]
+model_name = "auto"
+max_concurrent = 2
+fallback = {enabled = false}
+
+[bot.a_memorix.episode]
+enabled = true
+generation_enabled = true
+
+[bot.a_memorix.filter]
+enabled = false
+mode = "blacklist"
+chats = []
+retrieval = {chat_stream = {mode = "blacklist", chats = []}, chat_summary = {mode = "blacklist", chats = []}, episode = {mode = "blacklist", chats = []}}
+
+[bot.a_memorix.integration]
+chat_summary_writeback_message_threshold = 36
+heuristic_memory_recall_min_new_messages = 60
+memory_query_default_limit = 5
+person_fact_writeback_enabled = true
+person_profile_injection_max_profiles = 2
+
+[bot.a_memorix.memory]
+enabled = true
+
+[model.model_task_config]
+replyer = {model_list = ["deepseek-flash"], temperature = 0.8, selection_strategy = "sequential", slow_threshold = 10}
+planner = {model_list = ["deepseek-flash"], temperature = 0.5, hard_timeout = 120, max_tokens = 16384, selection_strategy = "sequential", slow_threshold = 10}
+memory = {model_list = ["deepseek-flash"], temperature = 0.3, selection_strategy = "sequential", slow_threshold = 10}
+mid_memory = {model_list = ["deepseek-flash"], temperature = 0.4, selection_strategy = "sequential", slow_threshold = 10}
+utils = {model_list = ["deepseek-flash"], temperature = 0.3, hard_timeout = 120, selection_strategy = "sequential", slow_threshold = 10}
+learner = {model_list = ["deepseek-flash"], hard_timeout = 120, max_tokens = 16384, selection_strategy = "sequential", slow_threshold = 10}
+expression_use = {model_list = ["deepseek-flash"], selection_strategy = "sequential", slow_threshold = 10}
+emoji = {model_list = ["deepseek-flash"], selection_strategy = "sequential", slow_threshold = 10}
+vlm = {model_list = ["deepseek-flash"], selection_strategy = "sequential", slow_threshold = 10}
+embedding = {hard_timeout = 20, selection_strategy = "sequential", slow_threshold = 8}
+
+[model_settings.qqbot-deepseek-flash]
+price_in = 2
+price_out = 8
+cache = true
+cache_price_in = 0.04
+extra_params = {reasoning = {effort = "high"}}
+
+[model_settings."qwen3.7-text-embedding"]
+price_in = 0.5
+price_out = 0
+cache = false
+cache_price_in = 0
+visual = false
+force_stream_mode = false
+
+[provider_settings.qqbot-deepseek-flash]
+timeout = 120
+max_retry = 2
+retry_interval = 5
+
+[provider_settings."qwen3.7-text-embedding"]
+timeout = 20
+max_retry = 1
+retry_interval = 1
+
+[plugins.napcat_adapter.chat]
+enable_chat_list_filter = false
+
+[plugins.qqbot_reply_guard.plugin]
+enabled = true
+
+[plugins.qqbot_web_search.search]
+timeout_seconds = 120
