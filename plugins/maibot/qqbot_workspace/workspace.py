@@ -1,4 +1,4 @@
-"""蓝铃的本机文件操作；个人工作区与蓝铃项目目录均可读写。"""
+"""各实例的本机文件操作，写入范围为个人工作区与当前 MaiBot 项目。"""
 
 from __future__ import annotations
 
@@ -14,8 +14,9 @@ import tempfile
 import uuid
 
 
-WORKSPACE_ROOT = Path("D:/project/qqbot/data/lanling/workspace")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+TARGET = PROJECT_ROOT.name.removeprefix("maibot-")
+WORKSPACE_ROOT = PROJECT_ROOT.parent / "data" / TARGET / "workspace"
 MAX_TEXT_BYTES = 4 * 1024 * 1024
 MAX_WRITE_BYTES = 256 * 1024
 MAX_COPY_BYTES = 80 * 1024 * 1024
@@ -30,7 +31,7 @@ class Workspace:
     def __init__(self) -> None:
         """仅在实际运行机器的 Windows 路径语义下启用文件工具。"""
         if os.name != "nt":
-            raise RuntimeError("蓝铃工作区文件工具需要在 Windows 中运行。")
+            raise RuntimeError("工作区文件工具需要在 Windows 中运行。")
         self.root = WORKSPACE_ROOT
         self.write_roots = (self.root, PROJECT_ROOT)
         for root in self.write_roots:
@@ -74,7 +75,7 @@ class Workspace:
         """两处根目录内不按文件用途限制写入；链接不得把目标转到其他目录。"""
         path = self._local_path(value)
         if not any(path.is_relative_to(root) for root in self.write_roots):
-            raise ValueError("写入只能发生在个人工作区或蓝铃项目目录内：" + "、".join(map(str, self.write_roots)))
+            raise ValueError("写入只能发生在个人工作区或当前 MaiBot 项目目录内：" + "、".join(map(str, self.write_roots)))
         self._reject_reparse(path)
         resolved = path.resolve()
         if not any(resolved.is_relative_to(root.resolve(strict=True)) for root in self.write_roots):
@@ -167,7 +168,7 @@ class Workspace:
         self._write_path(str(target))
         temporary: Path | None = None
         try:
-            with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".lanling-", delete=False) as output:
+            with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".workspace-", delete=False) as output:
                 temporary = Path(output.name)
                 output.write(data)
                 output.flush()
@@ -195,7 +196,7 @@ class Workspace:
         digest = sha256()
         temporary: Path | None = None
         try:
-            with source.open("rb") as incoming, tempfile.NamedTemporaryFile(dir=target.parent, prefix=".lanling-", delete=False) as output:
+            with source.open("rb") as incoming, tempfile.NamedTemporaryFile(dir=target.parent, prefix=".workspace-", delete=False) as output:
                 temporary = Path(output.name)
                 if not stat.S_ISREG(os.fstat(incoming.fileno()).st_mode):
                     raise ValueError("复制来源不是普通文件。")
@@ -235,7 +236,7 @@ class Workspace:
             destination = str(self.root / ".trash" / uuid.uuid4().hex / source.name)
         target = self._write_path(destination)
         if target in self.write_roots or target.exists():
-            raise ValueError("目标已存在，请指定个人工作区或蓝铃项目内的新路径。")
+            raise ValueError("目标已存在，请指定个人工作区或当前 MaiBot 项目内的新路径。")
         if action == "copy":
             return self._copy_file(source, target)
         if target.is_relative_to(source):

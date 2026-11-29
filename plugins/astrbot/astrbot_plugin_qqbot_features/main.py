@@ -523,7 +523,9 @@ class QQBotFeaturesPlugin(Star):
 
     async def initialize(self) -> None:
         persona = await self.context.persona_manager.get_persona("云栖")
-        if any(legacy in persona.system_prompt for legacy in ("星遥", "月澄", "3109326090")):
+        if "3109326090" in persona.system_prompt or (
+            "# Relationships" in persona.system_prompt and "3600812036" not in persona.system_prompt
+        ):
             tail = persona.system_prompt.partition("# Style & Tone")[2]
             prompt = YUNQI_ROLE_AND_RELATIONSHIPS
             if tail:

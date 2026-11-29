@@ -22,7 +22,7 @@ from .followup import FOLLOWUP_PROMPT, TOPIC_LIFETIME, Decision, Topic
 from .self_state import SelfState
 
 CHECK_IN_IDLE_SECONDS = 8 * 3600
-ACTIVITY_TOOLS = {"web_search", "bilibili_watch", "lanling_write_file", "yelin_write_file", "fengling_write_file"}
+ACTIVITY_TOOLS = {"web_search", "bilibili_watch", "yunqi_write_file", "lanling_write_file", "yelin_write_file", "fengling_write_file"}
 ACTIVITY_INTENT = (
     "这是你安排给自己的空闲活动。做一件你感兴趣的事，完成后可以安静结束。"
     "用 tool_search 查找你能用的工具。用 web_search 探索公开资料，搜词只包含公开话题。"

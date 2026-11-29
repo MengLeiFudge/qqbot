@@ -30,7 +30,7 @@ NapCat 面板端口为 `6100+n`：云栖 6101、夜凛 6102、蓝铃 6103、风�
 
 工作区工具只向主人私聊开放。没有既有主人私聊时，工具先不注册；真实主人私聊会话建立后，在首次规划请求前经身份配置与公开聊天接口核对会话，保存本机绑定并公开重载插件，随后由 Host 限制会话。详见 [`qqbot_workspace` 插件说明](../plugins/maibot/qqbot_workspace/README.md)。
 
-风铃不继承星遥的旧记忆：停止写入后，将原角色数据移至根 `.codex/trash/<timestamp>/`，建立空白角色数据；保留 WebUI 登录配置及本账号健康 NapCat 登录态。归档路径记在本机迁移记录，不提交聊天或运行数据。
+风铃使用独立的角色数据。原角色存档的位置见本机迁移记录。
 
 图片沿用原生多模态。MaiBot 实例的入站单张压缩配置为 `[visual] handle_oversized_images=true`、`max_image_size_mb=1.0`、`oversized_image_handle_method="compress"`。压缩在聊天 Hook 前尝试，失败保留原图，旧缓存不自动重新压缩。多张图片与历史上下文仍可能触及插件单帧上限。不得删除图片、删上下文或改框架私有常量来绕过限制。
 

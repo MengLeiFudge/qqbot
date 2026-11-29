@@ -20,7 +20,7 @@ python3 scripts/frameworks/qqbot-maintenance/export-astrbot-config-examples.py
 
 初始化新机器时，先启动 AstrBot 生成默认配置，再参考本目录的示例补充本机值。
 
-云栖人格文本从 AstrBot WebUI 人格配置导出为 `personas.example.json`。夜凛、星遥和月澄只在云栖人格中作为静态姐妹关系，不配置为 AstrBot persona 或平台。
+云栖人格文本从 AstrBot WebUI 人格配置导出为 `personas.example.json`。夜凛、蓝铃和风铃只在云栖人格中作为静态姐妹关系，不配置为 AstrBot persona 或平台。
 
 图片按需处理：保持 `provider_ltm_settings.image_caption = false`，普通群图片不做背景描述；点名云栖并附图/引用图时，才由原生视觉请求处理。
 

@@ -220,7 +220,7 @@ def build_call_intent_prompt(text: str, *, history_lines: list[str] | None = Non
         "输出字段：should_reply(boolean), reason(string)。",
         "should_reply=true 只表示应该让云栖进入普通 LLM 回复链路；不要执行固定命令、扣积分、写文件、上传、下载或群管动作。",
         "呼叫必须使用具体名字“云栖”；“棉花糖”是家族称呼，“萌萌棉花糖”和 qqbot 也不是云栖的呼叫别名，只使用这些称呼时 should_reply=false。",
-        "夜凛、星遥、月澄是其他家族成员，只呼叫她们时 should_reply=false，云栖不能代替她们接话。",
+        "夜凛、蓝铃、风铃是其他家族成员，只呼叫她们时 should_reply=false，云栖不能代替她们接话。",
         "如果用户只是在谈论云栖，没有请云栖处理当前请求，should_reply=false。",
         "如果用户在叫云栖帮忙、回答、解释、生成、识图、评价、在吗、出来、说句话，should_reply=true；请求涉及棉花糖家族或棉花糖食物不影响呼叫。",
         "如果上下文不够，但这句话明确使用云栖的名字喊她接话，should_reply=true；如果只是能聊但没有呼叫意图，should_reply=false。",

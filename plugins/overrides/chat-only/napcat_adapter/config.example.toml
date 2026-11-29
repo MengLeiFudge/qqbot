@@ -9,7 +9,7 @@ token = ""
 heartbeat_interval = 30.0
 reconnect_delay_sec = 5.0
 action_timeout_sec = 15.0
-connection_id = "xingyao"
+connection_id = "fengling"
 
 [chat]
 enable_chat_list_filter = false

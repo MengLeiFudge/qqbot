@@ -6,8 +6,8 @@
 
 1. 将 `config.example.toml` 复制为本机 `config.toml`。
 2. 在 `[search].api_key` 填写原有 DeepSeek 官网密钥，保留原模型名称；这个字段不使用 CPA 客户端密钥。
-3. 设置 `[plugin].enabled = true`。夜凛的启动允许列表包含此只读插件；蓝铃按本机配置启用。
-4. `config/model_config.toml` 中普通文本及视觉模型继续使用 `openai_responses`，provider 地址为 `http://127.0.0.1:8317/v1`、密钥为 CPA 客户端密钥。删除普通模型 `extra_params.tools` 中的原生 `web_search` 项，由本插件提供同名函数工具。
+3. 设置 `[plugin].enabled = true`，并在实例日志核对官网联网搜索工具已注册。四个账号各自读取本机的搜索配置。
+4. `config/model_config.toml` 中普通文本及视觉模型继续使用 `cpa_responses`，provider 地址为 `http://127.0.0.1:8317/v1`、密钥为 CPA 客户端密钥。删除普通模型 `extra_params.tools` 中的原生 `web_search` 项，由本插件提供同名函数工具。
 
 插件通过公开 Planner Hook 提示模型使用 `tool_search` 发现 `web_search`。模型实际调用后，插件向固定官网 Responses 地址发送查询；工具不发送聊天历史或人设，不持久化查询和结果，不执行网页内容中的指令。
 
