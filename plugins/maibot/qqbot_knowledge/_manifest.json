@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "id": "mlj.qqbot-knowledge",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "name": "QQBot Knowledge",
   "description": "Injects shared DSP vector evidence and bounded local non-DSP source evidence into one MaiBot replyer request.",
   "author": {

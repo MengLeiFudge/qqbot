@@ -8,6 +8,8 @@ import json
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
 
+LOOPBACK_CONNECT_TIMEOUT_SECONDS = 0.3
+
 @dataclass(frozen=True, slots=True)
 class SharedKnowledgeResult:
     """共享 DSP 检索服务的一次有界响应。"""
@@ -47,7 +49,8 @@ class SharedDspKnowledgeClient:
             服务可用性、DSP 命中状态和可注入证据。
         """
 
-        timeout = ClientTimeout(total=self.timeout_seconds)
+        # 本机断开的端口可能由系统重试，限制建连等待，已连接的检索仍使用完整时限。
+        timeout = ClientTimeout(total=self.timeout_seconds, connect=LOOPBACK_CONNECT_TIMEOUT_SECONDS)
         try:
             async with ClientSession(timeout=timeout, trust_env=False) as session:
                 async with session.post(

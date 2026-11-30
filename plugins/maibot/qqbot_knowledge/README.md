@@ -17,7 +17,7 @@ The shared corpus covers the authoritative source and structured gameplay data f
 - They Come From Void / DSP Battle
 - Project Eden
 
-If the shared service is synchronizing or unavailable, the hook continues without DSP evidence and logs only a normalized error type.
+The client allows 300 ms to establish a loopback connection. Once connected, retrieval uses the configured total timeout. If the service is unavailable, the hook continues without DSP evidence and logs the error type.
 
 ## Preserved local domains
 
@@ -28,7 +28,7 @@ Shapez and Factorio retain the existing bounded standard-library source search. 
 1. `chat.receive.before_process` records `session_id -> group_id` only from structured group messages.
 2. `maisaka.replyer.before_model_request` reads the last `UserMessageItem.parts` in Context Item schema 1, capped by `search.max_query_chars`.
 3. The loopback DSP service is queried first. A non-DSP result may then select Shapez or Factorio local roots.
-4. One `<mlj.qqbot-knowledge:v1>` evidence block is added as a `SystemMessageItem`. Existing Items and their IDs, relationships, and content stay unchanged. Repeated injection recognizes the plugin's stable evidence Item ID.
+4. One `<mlj.qqbot-knowledge:v1>` evidence block is appended as a `SystemMessageItem` after the existing context. Existing Items and their IDs, relationships, and content stay unchanged. Repeated injection recognizes the plugin's stable evidence Item ID.
 5. The block requires evidence-only factual claims, plain QQ text, and an explicit uncertainty statement when the excerpts do not establish the requested fact.
 
 ## Security boundary

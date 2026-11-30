@@ -38,7 +38,7 @@ def extract_last_user_query(items: object, *, max_chars: int) -> str:
 
 
 def inject_evidence(items: object, evidence_body: str) -> list[object] | None:
-    """添加单次系统证据项，原 Items 的 ID、关系和正文保持原样。"""
+    """在原上下文后追加本轮证据，保留历史顺序以复用缓存。"""
     if not isinstance(items, list) or not evidence_body.strip():
         return None
     if not all(isinstance(item, Mapping) for item in items):
@@ -72,4 +72,4 @@ def inject_evidence(items: object, evidence_body: str) -> list[object] | None:
         },
         "parts": [{"type": "text", "text": block}],
     }
-    return [evidence_item, *items]
+    return [*items, evidence_item]
