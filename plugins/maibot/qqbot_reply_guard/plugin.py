@@ -44,24 +44,43 @@ def _meta(turn_id: str | None = None) -> dict[str, object]:
     return {"item_id": uuid.uuid4().hex, "logical_turn_id": turn_id, "timestamp": datetime.now().isoformat()}
 
 
-def _message_time_context(timestamps: Mapping[str, datetime | None]) -> str:
+def _sent_at(raw: object) -> datetime | None:
+    """消息快照用 ISO 时间，消息查询也可返回 Unix 时间戳。"""
+    try:
+        if isinstance(raw, str):
+            try:
+                return datetime.fromisoformat(raw).astimezone()
+            except ValueError:
+                raw = float(raw)
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            return datetime.fromtimestamp(raw).astimezone()
+    except (ValueError, OverflowError, OSError):
+        pass
+    return None
+
+
+def _message_time_row(message_id: str, sent_at: datetime | None, now: datetime) -> str:
+    if sent_at is None:
+        return f"{message_id} | 未知 | 未知"
+    return f"{message_id} | {sent_at.isoformat(sep=' ', timespec='seconds')} | {round((now - sent_at).total_seconds())}"
+
+
+def _message_time_context(timestamps: Mapping[str, datetime | None], *, is_target: bool = False) -> str:
+    """按消息 ID 列出同会话候选消息或实际回复目标的原始时间。"""
     now = datetime.now().astimezone()
-    lines = ["[消息时间]", f"当前处理时间：{now.isoformat(sep=' ', timespec='seconds')}"]
-    for message_id, sent_at in timestamps.items():
-        if sent_at is None:
-            lines.append(f"- msg_id={message_id}：原始发送时间未取得。")
-            continue
-        sent_at = sent_at.astimezone()
-        age = round((now - sent_at).total_seconds())
-        lines.append(f"- msg_id={message_id}：原始发送时间 {sent_at.isoformat(sep=' ', timespec='seconds')}；"
-                     f"当前处理时间减去原始发送时间为 {age} 秒。")
+    scope = "回复目标" if is_target else "候选消息"
+    lines = [
+        "[消息时间]",
+        f"当前处理时间 {now.isoformat(sep=' ', timespec='seconds')}",
+        f"{scope} msg_id | 原始发送时间 | 相隔秒数（处理时间减发送时间）",
+        *(_message_time_row(message_id, sent_at, now) for message_id, sent_at in timestamps.items()),
+    ]
     lines.extend((
         "按消息 ID 对照时间。消息发送时间不是当前处理时间，也不等于消息中描述的事件发生时间。"
         "接续旧消息时，不能仅凭它推断当时的事现在仍在发生。",
         "[/消息时间]",
     ))
     return "\n".join(lines)
-
 
 
 def _plans_to_reply(items: object) -> bool:
@@ -330,13 +349,7 @@ class QQBotReplyGuardPlugin(MaiBotPlugin):
                 continue
             # 消息头只关联 ID，完整时间取框架的原始消息元数据。
             meta = item.get("meta")
-            timestamp = meta.get("timestamp") if isinstance(meta, Mapping) else None
-            sent_at = None
-            if isinstance(timestamp, str):
-                try:
-                    sent_at = datetime.fromisoformat(timestamp)
-                except ValueError:
-                    pass
+            sent_at = _sent_at(meta.get("timestamp") if isinstance(meta, Mapping) else None)
             if sent_at is not None or header[1] not in timestamps:
                 timestamps[header[1]] = sent_at
         if not timestamps:
@@ -363,19 +376,16 @@ class QQBotReplyGuardPlugin(MaiBotPlugin):
             return {"action": "continue"}
         if await self.ctx.config.get("bot.qq_account", "") != config.guard.bot_qq:
             return {"action": "continue"}
-        async with asyncio.timeout(3):
-            message = await self.ctx.message.get_by_id(reply_message_id, chat_id=session_id, include_binary_data=False)
-        if isinstance(message, Mapping) and (message.get("platform") != "qq"
-                or message.get("session_id") != session_id or message.get("message_id") != reply_message_id):
-            return {"action": "continue"}
-        raw_timestamp = message.get("timestamp") if isinstance(message, Mapping) else None
         sent_at = None
-        if isinstance(raw_timestamp, str):
-            try:
-                sent_at = datetime.fromtimestamp(float(raw_timestamp))
-            except (ValueError, OverflowError, OSError):
-                pass
-        timing = _message_time_context({reply_message_id: sent_at})
+        try:
+            async with asyncio.timeout(3):
+                message = await self.ctx.message.get_by_id(reply_message_id, chat_id=session_id, include_binary_data=False)
+            if (isinstance(message, Mapping) and message.get("platform") == "qq"
+                    and message.get("session_id") == session_id and message.get("message_id") == reply_message_id):
+                sent_at = _sent_at(message.get("timestamp"))
+        except Exception as exc:
+            self.ctx.logger.warning("回复目标时间查询失败: error_type=%s", type(exc).__name__)
+        timing = _message_time_context({reply_message_id: sent_at}, is_target=True)
         return {"action": "continue", "modified_kwargs": {
             **kwargs, "session_id": session_id, "reply_message_id": reply_message_id,
             "extra_prompt": "\n\n".join(part for part in (extra_prompt, timing) if part),

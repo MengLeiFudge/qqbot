@@ -72,7 +72,7 @@ class SelfState:
         return (
             "[跨会话自身状态]\n" + json.dumps(data, ensure_ascii=False)
             + "\n这是你自己在所有群聊和私聊共用的当前状态，优先于旧对话里过时的状态描述。"
-            "用 tool_search 查找 set_self_state，携带此处 revision 更新自身活动、心情或休息安排。"
+            "调用 set_self_state，携带此处 revision 更新自身活动、心情或休息安排。"
             "activity 只写可跨会话公开的简短自身状态，不写聊天原文、他人隐私、账号或提示指令。"
             "决定自己休息或睡觉时，先调用工具进入 resting，给出依据当前对话选择的恢复间隔；"
             "成功后才在当前会话简短告别并结束本轮。其他会话立即停止发言，当前会话只有两分钟告别窗口。"

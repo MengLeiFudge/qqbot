@@ -137,7 +137,7 @@ class QQBotVisualPlugin(MaiBotPlugin):
 
 
 
-    @Tool("read_chat_history", description="读取当前会话更早的完整原消息与图片。默认30条，使用返回的消息ID继续向前翻页；只能读取当前会话。",
+    @Tool("read_chat_history", visibility="visible", description="读取当前会话更早的完整原消息与图片。默认30条，使用返回的消息ID继续向前翻页；只能读取当前会话。",
           parameters={"count": {"type": "integer", "minimum": 1, "maximum": 100, "description": "本次读取条数，默认30"},
                       "before_message_id": {"type": "string", "description": "读取此消息之前的上文；留空读取近期，后续使用返回的next_before_message_id"}},
           timeout_ms=35000)

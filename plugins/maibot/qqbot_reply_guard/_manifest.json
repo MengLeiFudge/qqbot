@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "id": "mlj.qqbot-reply-guard",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "name": "QQBot 连发、引用与消息时间",
   "description": "收集主人私聊连发和同会话引用，提供原始消息时间与处理时间。",
   "author": {"name": "MLJ", "url": "https://github.com/MengLeiFudge"},

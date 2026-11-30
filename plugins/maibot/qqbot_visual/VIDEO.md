@@ -22,14 +22,15 @@ Planner 和 Replyer 使用的主聊天模型须开启且实际支持 `visual`。
 
 ## B站搜索与阅读
 
-蓝铃的主人私聊可以通过 `tool_search` 找到两个本地工具：
+主人私聊可以直接调用以下两个本地工具。
+
 - `bilibili_search`：调用 B站公开搜索接口，返回清理过的标题、作者、时长、简介、BV号和页面 URL；结果只是候选资料。
 - `bilibili_watch`：接收候选 URL 或 BV号，复用本插件的 yt-dlp 下载、字幕/OCR 和 DSH Video Storyboard 分镜链，把最多4张真实 PNG 分镜作为工具媒体交给主模型。
 工具只允许蓝铃已绑定的主人私聊，执行时还会核对身份插件和真实会话；群聊、其他私聊或无法核验身份时拒绝。搜索接口与现有B站下载一样不使用本机代理。只有 `bilibili_watch` 成功返回分镜图时才可描述视频画面；标题、简介或下载失败文本不构成观看证据。
 
 ## 本机视频
 
-主人私聊明确给出 Windows 绝对路径并要求观看时，通过 `tool_search` 发现 `watch_local_video`，首次只传 `path`。默认 `mode=auto`：长视频先浏览完整时间轴，短视频和已经指定的时间段沿用精读。也可明确指定 `mode=overview` 或 `mode=detail`。文件直接在本机读取，不上传、复制或先把整部转码。
+主人私聊明确给出 Windows 绝对路径并要求观看时，直接调用 `watch_local_video`，首次只传 `path`。默认 `mode=auto`：长视频先浏览完整时间轴，短视频和已经指定的时间段沿用精读。也可明确指定 `mode=overview` 或 `mode=detail`。文件直接在本机读取，不上传、复制或先把整部转码。
 
 长视频的默认流程：
 

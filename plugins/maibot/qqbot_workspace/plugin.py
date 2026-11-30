@@ -42,7 +42,7 @@ def _workspace_rules() -> str:
         f"[个人工作区]你的个人工作区是 {WORKSPACE_ROOT}，当前 MaiBot 项目目录是 {PROJECT_ROOT}。"
         "你对这两处目录及全部子目录的文件拥有读写权限，项目内不按配置字段或文件用途另设授权。"
         "可自行组织个人资料和学习笔记，需要时再读回来。新增功能由主人维护；项目中的具体设置和内容按主人后续指导处理，"
-        f"没有具体任务时让现有项目保持原样。通过 tool_search 查找 {TARGET}_list_directory、{TARGET}_read_file、"
+        f"没有具体任务时让现有项目保持原样。可以调用 {TARGET}_list_directory、{TARGET}_read_file、"
         f"{TARGET}_write_file、{TARGET}_manage_file。相对路径从个人工作区开始，也支持 /mnt/盘符/... 路径；其他本机位置只读。"
         "读取文本返回 sha256；覆盖已有文件必须提供该摘要，保存成功才算写入完成，配置是否已生效须另行核对。"
         "trash 统一移入个人工作区 .trash，可通过 move 恢复；这些工具用于文件，不执行程序。"
@@ -196,7 +196,7 @@ class QQBotWorkspacePlugin(MaiBotPlugin):
     @HookHandler(
         "maisaka.planner.before_request", name="qqbot_workspace_hint",
         description="向主人私聊说明当前实例的工作区和文件使用约定",
-        mode=HookMode.BLOCKING, order=HookOrder.LATE, timeout_ms=4000, error_policy=ErrorPolicy.SKIP,
+        mode=HookMode.BLOCKING, order=HookOrder.NORMAL, timeout_ms=4000, error_policy=ErrorPolicy.SKIP,
     )
     async def prepare_workspace(
         self, session_id: str = "", items: object = None, item_schema_version: int = 0, **kwargs: Any,
@@ -207,7 +207,7 @@ class QQBotWorkspacePlugin(MaiBotPlugin):
             return {"action": "continue"}
         rule = {
             "item_type": "SystemMessageItem",
-            "meta": {"item_id": uuid.uuid4().hex, "logical_turn_id": None, "timestamp": datetime.now().isoformat()},
+            "meta": {"item_id": "qqbot_workspace:static", "logical_turn_id": None, "timestamp": datetime.now().isoformat()},
             "parts": [{"type": "text", "text": _workspace_rules()}],
         }
         return {"action": "continue", "modified_kwargs": {
@@ -233,6 +233,7 @@ class QQBotWorkspacePlugin(MaiBotPlugin):
 
     @Tool(
         f"{TARGET}_list_directory", description="浏览本机目录，每页最多 100 项，相对路径从个人工作区开始。",
+        visibility="visible",
         parameters={
             "path": {"type": "string", "description": "本地绝对路径或工作区内相对路径，默认工作区根目录"},
             "offset": {"type": "integer", "minimum": 0, "maximum": 100000, "description": "分页偏移，首项为 0"},
@@ -244,6 +245,7 @@ class QQBotWorkspacePlugin(MaiBotPlugin):
 
     @Tool(
         f"{TARGET}_read_file", description="只读本机文本文件，支持 UTF-8/UTF-16/GB18030，返回正文分页和 SHA-256，最大文件 4 MiB。",
+        visibility="visible",
         parameters={
             "path": {"type": "string", "required": True, "description": "本地绝对路径或工作区内相对路径"},
             "start_line": {"type": "integer", "minimum": 1, "description": "从第几行开始，默认 1"},
@@ -256,6 +258,7 @@ class QQBotWorkspacePlugin(MaiBotPlugin):
 
     @Tool(
         f"{TARGET}_write_file", description="在个人工作区或当前实例项目内保存完整 UTF-8 文本，自动创建父目录。单次最多 256 KiB，覆盖前先读原文件。",
+        visibility="visible",
         parameters={
             "path": {"type": "string", "required": True, "description": "工作区或当前实例项目内的文件路径，相对路径从个人工作区开始"},
             "content": {"type": "string", "required": True, "maxLength": 262144, "description": "保存后的完整文件内容"},
@@ -268,6 +271,7 @@ class QQBotWorkspacePlugin(MaiBotPlugin):
 
     @Tool(
         f"{TARGET}_manage_file", description="管理个人工作区和当前实例项目文件，支持 mkdir、copy、move 和 trash。",
+        visibility="visible",
         parameters={
             "action": {"type": "string", "enum": ["mkdir", "copy", "move", "trash"], "required": True},
             "path": {"type": "string", "required": True, "description": "来源路径。copy 可从其他本机目录读取，其余动作限于个人工作区或当前实例项目"},

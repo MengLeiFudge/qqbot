@@ -4,7 +4,7 @@
 
 ## 跨会话自身状态
 
-Planner 和 Replyer 在每次请求前读取同一份自身状态。`set_self_state` 工具通过 `tool_search` 获取，参数为 `mode`（`active` / `resting`）、`activity`（最多 240 字）、当前 `revision` 和 `duration_seconds`。摘要只写可公开的自身活动或心情。
+Planner 和 Replyer 在每次请求前读取同一份自身状态。`set_self_state` 在 Planner 工具列表中常驻，参数为 `mode`（`active` / `resting`）、`activity`（最多 240 字）、当前 `revision` 和 `duration_seconds`。摘要只写可公开的自身活动或心情。
 
 决定自己睡觉或休息时，先保存 `resting` 和 1–86400 秒的有效期，再简短告别并结束。间隔由模型根据对话决定。其他会话立即停止 QQ 发言，发起会话仅保留最多两分钟的告别窗口，以容纳模型生成和拆分发送。期间的重复休息更新不会延长告别窗口。自身状态、告别截止和版本均跨重启保留。
 

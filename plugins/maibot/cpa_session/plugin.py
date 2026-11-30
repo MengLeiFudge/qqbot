@@ -27,6 +27,30 @@ from src.llm_models.request_snapshot import (
 from .interruption import ReplyInterruption, ReplyTurn
 
 FOLLOWUP_WINDOW_SECONDS = 0.4
+STATIC_RULE_ORDER = (
+    "qqbot_identity:static",
+    "qqbot_proactive:static",
+    "qqbot_visual:static",
+    "qqbot_web_search:static",
+    "qqbot_workspace:static",
+)
+
+
+def _static_rules_first(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """将各插件标记的静态项按固定顺序放在主系统提示词之后。"""
+    if not items or items[0].get("item_type") != "SystemMessageItem":
+        return items
+    static_rules = {}
+    remaining = []
+    for item in items[1:]:
+        item_id = item["meta"]["item_id"]
+        if item.get("item_type") == "SystemMessageItem" and item_id in STATIC_RULE_ORDER:
+            static_rules[item_id] = item
+        else:
+            remaining.append(item)
+    if not static_rules:
+        return items
+    return [items[0], *(static_rules[key] for key in STATIC_RULE_ORDER if key in static_rules), *remaining]
 
 
 class PluginSection(PluginConfigBase):
@@ -154,15 +178,20 @@ class CPASessionPlugin(MaiBotPlugin):
 
     @HookHandler("maisaka.planner.before_request", mode=HookMode.BLOCKING, order=HookOrder.LATE)
     async def planner_session(
-        self, session_id: str = "", items: Any = None, tool_definitions: Any = None, **_kwargs: Any,
+        self, session_id: str = "", items: Any = None, tool_definitions: Any = None, **kwargs: Any,
     ) -> dict:
-        """登记真实会话；只有带原生回复工具的主规划建立回复轮次。"""
+        """组织静态规则前缀并登记会话；仅带回复工具的规划建立回复轮次。"""
         self._remember_session(session_id, items, False)
         if isinstance(tool_definitions, list) and any(
             isinstance(tool, dict) and isinstance(tool.get("function"), dict)
             and tool["function"].get("name") == "reply" for tool in tool_definitions
         ):
             self._interruption.bind(session_id, items)
+        ordered_items = _static_rules_first(items)
+        if ordered_items is not items:
+            return {"action": "continue", "modified_kwargs": {
+                **kwargs, "session_id": session_id, "items": ordered_items, "tool_definitions": tool_definitions,
+            }}
         return {"action": "continue"}
 
     @HookHandler("maisaka.replyer.before_model_request", mode=HookMode.BLOCKING, order=HookOrder.LATE)
@@ -181,6 +210,8 @@ class CPASessionPlugin(MaiBotPlugin):
             raise ValueError("CPA 会话透传需要 Hook 提供 session_id 和 items")
         for item in items:
             item_id = item["meta"]["item_id"]
+            if item_id in STATIC_RULE_ORDER:
+                continue
             self._sessions[item_id] = (session_id, replyer)
             self._sessions.move_to_end(item_id)
         while len(self._sessions) > self.CACHE_LIMIT:
