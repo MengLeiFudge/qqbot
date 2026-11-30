@@ -134,10 +134,15 @@ class CPASessionPlugin(MaiBotPlugin):
             if self._interruption.closing or not turn.stale:
                 turn.resume_queued = False
                 return
+            prompt_text = (
+                "上一轮规划或草稿因同一发言者补充了新消息而取消。请结合群聊完整上下文重新判断是否真的在和你说话、是否需要回复；如果只是群友之间的对话，直接结束本轮保持旁观。"
+                if turn.is_group
+                else "上一轮答复因对方补充了新消息而取消，请结合私聊完整上下文重新处理。"
+            )
             async with asyncio.timeout(5):
                 result = await self.ctx.maisaka.trigger_proactive(
                     session_id,
-                    "上一轮答复因同一发送者补充消息而取消，请结合原会话完整上下文重新处理尚未回答的呼叫和补充。",
+                    prompt_text,
                     reason="新补充取代尚未发送的回复",
                     metadata={"source_message_id": turn.target_id or turn.source_id, "latest_message_id": turn.latest_source_id},
                 )

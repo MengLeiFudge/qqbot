@@ -31,6 +31,7 @@
       "qqbot_artifact",
       "qqbot_collab_bridge",
       "qqbot_comic",
+      "qqbot_command_router",
       "qqbot_common",
       "qqbot_desire",
       "qqbot_diary",
@@ -70,11 +71,6 @@
     },
     "yelin": {
       "excludeFiles": []
-    },
-    "yunqi": {
-      "includePlugins": [
-        "qqbot_command_router"
-      ]
     }
   }
 }

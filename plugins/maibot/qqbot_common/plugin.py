@@ -121,19 +121,20 @@ class QQBotCommonPlugin(MaiBotPlugin):
         return {"path": str(self._runtime_root())}
 
     @HookHandler(
-        "chat.receive.before_process",
-        name="qqbot_bot_sender_gate",
-        description="阻止已配置机器人账号触发命令、聊天和记忆链",
+        "chat.command.before_execute",
+        name="qqbot_bot_command_sender_gate",
+        description="阻止已配置机器人账号触发固定命令",
         mode=HookMode.BLOCKING,
         order=HookOrder.EARLY,
-        error_policy=ErrorPolicy.SKIP,
+        timeout_ms=1500,
+        error_policy=ErrorPolicy.ABORT,
     )
-    async def block_bot_sender(
+    async def block_bot_command_sender(
         self,
         message: object = None,
         **kwargs: Any,
     ) -> dict[str, str]:
-        """在入站主链最前面丢弃姐妹机器人发送的消息。"""
+        """放行姐妹机器人聊天消息进入上下文，但阻止其触发固定命令。"""
 
         del kwargs
         if not self.config.plugin.enabled:

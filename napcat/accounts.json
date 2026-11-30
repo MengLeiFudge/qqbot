@@ -22,7 +22,7 @@
       "qq": "2629227874",
       "oneBotPort": 6202,
       "napcatWebuiPort": 6102,
-      "autoStart": false,
+      "autoStart": true,
       "connectionMode": "forward-server",
       "connectionName": "yelin-maibot-forward-ws",
       "framework": {

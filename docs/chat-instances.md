@@ -11,7 +11,7 @@
 
 NapCat 面板端口为 `6100+n`：云栖 6101、夜凛 6102、蓝铃 6103、风铃 6104，由 `accounts.json` 的 `napcatWebuiPort` 在启动前写入共享 `webui.json`。账号 `3109326090` 已注销，工作树已归档到根 `.codex/trash/`，不再进入账号清单、启动或更新。
 
-夜凛、蓝铃和风铃对齐基础聊天、拍一拍、只读 DSP 检索、身份核验、视频与历史阅读、联网搜索、回复节奏、连发引用、日记、个人工作区和主动联系。夜凛、风铃的通用允许列表在 `scripts/frameworks/enforce_chat_only.py`，云栖、蓝铃沿用本机插件启用选择。
+夜凛、蓝铃和风铃对齐基础聊天、拍一拍、只读 DSP 检索、身份核验、视频与历史阅读、联网搜索、回复节奏、连发引用、日记、个人工作区、主动联系以及群固定指令（由 `qqbot_command_router` 与 `qqbot_common` 协调独占执行）。夜凛、风铃的通用允许列表在 `scripts/frameworks/enforce_chat_only.py`（禁止云栖独占的 `qqbot_artifact`/`qqbot_dsp_index` 与蓝铃专属插件），云栖、蓝铃沿用本机插件启用选择。
 
 云栖接收 QQ 已送达的所有私聊和所在群的消息。本机 `plugins/napcat_adapter/config.toml` 的 `[chat].enable_chat_list_filter` 显式设为 `false`。普通聊天沿用 MaiBot 的接话规则，指令沿用各自的权限检查。
 
@@ -56,4 +56,4 @@ MaiBot 插件运行在各自的 runner 子进程。在 WebUI 插件页将插件�
 
 框架版本和插件部署命令见 [框架与插件部署](framework-deployment.md)。
 
-日常从根 `scripts/start-all.ps1 -Target all -SkipInstall -NoPauseOnFailure` 启动云栖、蓝铃、风铃，夜凛保持 `autoStart=false`。单独维护风铃可使用 `-Target fengling`。按既有入口等待 NapCat、WebUI 与适配器连接，不重复启动或循环重启；日志位于根 `logs/startup/`、各工作树 `logs/` 和 `napcat/data/logs/accounts/<Target>/`。
+日常从根 `scripts/start-all.ps1 -Target all -SkipInstall -NoPauseOnFailure` 启动云栖、夜凛、蓝铃、风铃。单独维护风铃可使用 `-Target fengling`。按既有入口等待 NapCat、WebUI 与适配器连接，不重复启动或循环重启；日志位于根 `logs/startup/`、各工作树 `logs/` 和 `napcat/data/logs/accounts/<Target>/`。

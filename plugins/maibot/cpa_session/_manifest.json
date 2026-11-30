@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "id": "mlj.cpa-session",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "name": "CPA 会话透传",
   "description": "将真实聊天会话 ID 传给 CPA，复用 MaiBot 原生 Responses 客户端。",
   "author": {"name": "MLJ", "url": "https://github.com/MengLeiFudge"},
