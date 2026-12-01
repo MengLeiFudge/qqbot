@@ -3,8 +3,8 @@ from __future__ import annotations
 import re
 
 
-CATALOG_MARKER = "【RightCodes 生图接口知识】"
-RIGHTCODES_DRAW_CATALOG_TEXT = """【RightCodes 生图接口知识】
+CATALOG_MARKER = "【QQBot 生图接口知识】"
+RIGHTCODES_DRAW_CATALOG_TEXT = """【QQBot 生图接口知识】
 
 当前 bot 生图功能：
 - 生图模型从 CPA 的图片模型列表读取。使用“生图模型”或“生图价格”查询现行模型和价格，用“切换生图模型 模型名”修改偏好。旧模型下架时会尝试其他可用模型。普通请求生成一张，豆豆眼四张共扣一次。

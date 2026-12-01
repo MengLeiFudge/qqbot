@@ -2,11 +2,13 @@
 
 from collections import OrderedDict
 from dataclasses import asdict, replace
+from pathlib import Path
 from typing import Any, ClassVar, cast
 from urllib.parse import quote
 from uuid import uuid4
 
 import asyncio
+import sqlite3
 
 from maibot_sdk import API, Field, HookHandler, LLMProvider, MaiBotPlugin, PluginConfigBase
 from maibot_sdk.types import ErrorPolicy, HookMode, HookOrder
@@ -25,6 +27,7 @@ from src.llm_models.request_snapshot import (
 )
 
 from .interruption import ReplyInterruption, ReplyTurn
+from .vision_cache import VisionCache, vision_cache_key
 
 FOLLOWUP_WINDOW_SECONDS = 0.4
 STATIC_RULE_ORDER = (
@@ -78,9 +81,18 @@ class CPASessionPlugin(MaiBotPlugin):
         self._sessions: OrderedDict[str, tuple[str, bool]] = OrderedDict()
         self._replay: OrderedDict[str, ContextItem] = OrderedDict()
         self._interruption = ReplyInterruption()
+        self._vision_cache: VisionCache | None = None
 
     async def on_load(self) -> None:
         """报告本地 Provider 已就绪，不在加载时调用模型。"""
+        cache = VisionCache(Path(__file__).resolve().parents[3] / "data/shared/vlm_cache.sqlite3", self.ctx.logger)
+        try:
+            await asyncio.to_thread(cache.initialize)
+        except (OSError, sqlite3.Error) as exc:
+            self.ctx.logger.warning("共享识图缓存初始化失败: error_type=%s", type(exc).__name__)
+        else:
+            self._vision_cache = cache
+            self.ctx.logger.info("四实例共享识图缓存已就绪")
         self.ctx.logger.info("CPA 会话透传已加载：client_type=cpa_responses")
 
     async def on_config_update(self, scope: str, config_data: dict[str, Any], version: str) -> None:
@@ -229,6 +241,16 @@ class CPASessionPlugin(MaiBotPlugin):
         )
         session_id, replyer = session if session is not None else (request.get("logical_turn_id") or uuid4().hex, False)
 
+        cache = self._vision_cache
+        if cache is not None and session is None and not request["tool_options"]:
+            key = await asyncio.to_thread(vision_cache_key, request, items)
+            if key is not None:
+                return await cache.generate(key, session_id, lambda: self._generate_native(request, items, session_id, replyer))
+        return await self._generate_native(request, items, session_id, replyer)
+
+    async def _generate_native(
+        self, request: dict[str, Any], items: list[ContextItem], session_id: str, replyer: bool,
+    ) -> dict[str, Any]:
         # RPC 快照不携带 replay。相同 Item 未经 Hook 改写时复用本插件的原生回放项。
         for index, item in enumerate(items):
             cached = self._replay.get(item.meta.item_id)

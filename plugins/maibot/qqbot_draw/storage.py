@@ -75,18 +75,45 @@ class RuntimeJsonStore:
         return deepcopy(default)
 
     def write(self, namespace: str, payload: object) -> None:
-        encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)
         with closing(self._connect()) as conn, conn:
-            conn.execute(
-                """
-                insert into json_state(namespace, payload, updated_at)
-                values (?, ?, datetime('now'))
-                on conflict(namespace) do update set
-                    payload=excluded.payload,
-                    updated_at=excluded.updated_at
-                """,
-                (namespace, encoded),
-            )
+            self._write_on(conn, namespace, payload)
+
+    @staticmethod
+    def _write_on(conn: sqlite3.Connection, namespace: str, payload: object) -> None:
+        conn.execute(
+            """
+            insert into json_state(namespace, payload, updated_at)
+            values (?, ?, datetime('now'))
+            on conflict(namespace) do update set
+                payload=excluded.payload,
+                updated_at=excluded.updated_at
+            """,
+            (namespace, json.dumps(payload, ensure_ascii=False, sort_keys=True)),
+        )
+
+    def credit_draw_points(
+        self, namespace: str, claim: tuple[str, str] | None,
+        credit: Callable[[object], tuple[dict[str, object], int]],
+    ) -> int:
+        """认领与余额更新共用一个数据库事务。"""
+        with closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if claim is not None:
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS draw_group_point_claims (
+                        group_id TEXT NOT NULL, real_seq TEXT NOT NULL,
+                        PRIMARY KEY (group_id, real_seq)
+                    ) WITHOUT ROWID
+                """)
+                inserted = conn.execute(
+                    "INSERT INTO draw_group_point_claims VALUES (?, ?) ON CONFLICT DO NOTHING", claim,
+                ).rowcount
+                if not inserted:
+                    return 0
+            row = conn.execute("SELECT payload FROM json_state WHERE namespace=?", (namespace,)).fetchone()
+            updated, points = credit(json.loads(row[0]) if row else {})
+            self._write_on(conn, namespace, updated)
+            return points
 
     def delete(self, namespace: str) -> None:
         with closing(self._connect()) as conn, conn:

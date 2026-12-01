@@ -130,7 +130,7 @@ class PointsSection(PluginConfigBase):
     __ui_label__ = "积分"
     __ui_order__ = 4
 
-    owner_self_id: str = Field(default="3056830689", description="唯一负责普通群消息积分累计的机器人 QQ")
+    owner_self_id: str = Field(default="3056830689", description="缺少群消息真实序号时唯一累计积分的机器人 QQ")
     bot_account_ids: list[str] = Field(default_factory=list, description="不参与积分累计的机器人 QQ 列表")
 
 
@@ -145,7 +145,7 @@ class DrawConfig(PluginConfigBase):
 
 
 class QQBotDrawPlugin(MaiBotPlugin):
-    """确定性处理 RightCodes 生图、积分和模型选择。"""
+    """确定性处理 QQBot 生图、积分和模型选择。"""
 
     config_model: ClassVar[type[PluginConfigBase] | None] = DrawConfig
 
@@ -170,7 +170,7 @@ class QQBotDrawPlugin(MaiBotPlugin):
         if scope == CONFIG_RELOAD_SCOPE_SELF:
             self.ctx.logger.info("QQBot 生图配置已更新: %s", version)
 
-    @Command("qqbot_draw", description="RightCodes 生图与积分入口", pattern=DRAW_COMMAND_PATTERN)
+    @Command("qqbot_draw", description="QQBot 生图与积分入口", pattern=DRAW_COMMAND_PATTERN)
     async def handle_draw_command(
         self,
         text: str = "",
@@ -283,7 +283,7 @@ class QQBotDrawPlugin(MaiBotPlugin):
     @HookHandler(
         "maisaka.replyer.before_model_request",
         name="qqbot_draw_catalog_injection",
-        description="按当前问题临时注入 RightCodes 官方接口知识",
+        description="按当前问题临时注入 生图接口知识",
         mode=HookMode.BLOCKING,
         order=HookOrder.NORMAL,
         timeout_ms=3000,
@@ -306,13 +306,13 @@ class QQBotDrawPlugin(MaiBotPlugin):
             return {"action": "continue"}
         modified_kwargs = dict(kwargs)
         modified_kwargs["messages"] = modified_messages
-        self.ctx.logger.info("已为当前 replyer 请求注入 RightCodes 生图接口知识")
+        self.ctx.logger.info("已为当前 replyer 请求注入 QQBot 生图接口知识")
         return {"action": "continue", "modified_kwargs": modified_kwargs}
 
     @HookHandler(
         "chat.receive.after_process",
         name="qqbot_draw_group_points",
-        description="由固定 MaiBot 账号累计普通群消息生图积分",
+        description="跨实例按群消息真实序号去重累计生图积分",
         mode=HookMode.OBSERVE,
         order=HookOrder.LATE,
         error_policy=ErrorPolicy.SKIP,
@@ -325,18 +325,19 @@ class QQBotDrawPlugin(MaiBotPlugin):
         """每条符合条件的群消息只在一个 MaiBot 实例中累计一次。"""
 
         del kwargs
-        if not self.config.cutover.write_enabled:
+        if (not self.config.cutover.write_enabled or not isinstance(message, Mapping)
+                or message.get("platform") != "qq" or message.get("is_notify")):
             return None
         group_id, user_id = _message_scope(message)
-        if not group_id or not user_id:
+        if not group_id or not user_id or user_id in self.config.points.bot_account_ids:
             return None
         facts = _message_facts(message, "", group_id, user_id)
-        if facts["self_id"] != self.config.points.owner_self_id:
-            return None
-        if user_id in self.config.points.bot_account_ids:
+        real_seq = facts["real_seq"]
+        claim = (group_id, real_seq) if real_seq else None
+        if claim is None and facts["self_id"] != self.config.points.owner_self_id:
             return None
         runtime_root = await self._runtime_root()
-        await asyncio.to_thread(self._record_points_locked, runtime_root, user_id)
+        await asyncio.to_thread(self._record_points_locked, runtime_root, user_id, claim)
         return None
 
     async def _handle_owned_command(
@@ -796,9 +797,9 @@ class QQBotDrawPlugin(MaiBotPlugin):
         with InterProcessLock(runtime_root / ".maibot_locks" / "draw.lock"):
             self._quota_store(runtime_root).refund(quota)
 
-    def _record_points_locked(self, runtime_root: Path, user_id: str) -> None:
+    def _record_points_locked(self, runtime_root: Path, user_id: str, claim: tuple[str, str] | None) -> None:
         with InterProcessLock(runtime_root / ".maibot_locks" / "draw.lock"):
-            self._quota_store(runtime_root).record_group_message(user_id)
+            self._quota_store(runtime_root).record_group_message(user_id, claim=claim)
 
 
 def _message_scope(message: object) -> tuple[str, str]:
@@ -839,7 +840,10 @@ def _message_facts(
         timestamp = float(message_dict.get("timestamp") or 0.0)
     except (TypeError, ValueError):
         timestamp = time.time()
+    seq = str(additional_dict.get("napcat_group_real_seq") or "").strip()
+    seq = seq.lstrip("0") if seq.isascii() and seq.isdecimal() else ""
     return {
+        "real_seq": seq,
         "text": text,
         "user_id": user_id,
         "group_id": group_id,
@@ -1051,6 +1055,6 @@ def _strip_leading_mention(text: str) -> str:
 
 
 def create_plugin() -> QQBotDrawPlugin:
-    """创建 RightCodes 生图插件实例。"""
+    """创建 QQBot 生图插件实例。"""
 
     return QQBotDrawPlugin()

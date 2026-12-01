@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "id": "mlj.qqbot-draw",
   "version": "0.2.0",
-  "name": "QQBot RightCodes 生图",
+  "name": "QQBot 生图",
   "description": "MaiBot 原生生图、积分、排行和模型切换插件。",
   "author": {
     "name": "MLJ",

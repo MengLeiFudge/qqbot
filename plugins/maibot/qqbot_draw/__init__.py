@@ -1,1 +1,1 @@
-"""QQBot RightCodes 生图迁移插件。"""
+"""QQBot 生图迁移插件。"""

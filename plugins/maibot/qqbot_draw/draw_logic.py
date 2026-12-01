@@ -288,20 +288,27 @@ class RightCodesDrawQuotaStore:
         self.path = self.data_root / "ai" / "draw_points.json"
         self.store = RuntimeJsonStore(self.data_root)
 
-    def record_group_message(self, user_id: int | str, *, amount: int = 1) -> int:
+    def record_group_message(
+        self, user_id: int | str, *, amount: int = 1, claim: tuple[str, str] | None = None,
+    ) -> int:
         user_key = str(user_id).strip()
         if not user_key or amount <= 0:
             return 0
-        with _DRAW_POINTS_LOCK:
-            payload = self._read()
+
+        def credit(raw: object) -> tuple[dict[str, object], int]:
+            payload = normalize_draw_points_payload(raw if isinstance(raw, dict) else {})
             users = get_users_payload(payload)
             user_payload = get_user_payload(users, user_key)
-            points = int(user_payload.get("points", 0) or 0) + int(amount)
+            points = safe_int(user_payload.get("points"), 0) + int(amount)
             user_payload["points"] = points
             users[user_key] = user_payload
             payload["users"] = users
-            self._write(payload)
-            return points
+            return payload, points
+
+        with _DRAW_POINTS_LOCK:
+            if self.path.exists():
+                self._read()  # 按原规则接续历史 JSON；认领和新增积分随后原子写入。
+            return self.store.credit_draw_points(_POINTS_KEY, claim, credit)
 
     def get_balance(self, user_id: int | str) -> RightCodesDrawPointBalance:
         user_key = str(user_id).strip()

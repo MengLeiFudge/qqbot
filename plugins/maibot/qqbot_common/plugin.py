@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import closing
 from pathlib import Path
 from typing import Any, ClassVar, cast
@@ -9,7 +9,7 @@ import asyncio
 import sqlite3
 import time
 
-from maibot_sdk import API, CONFIG_RELOAD_SCOPE_SELF, Field, HookHandler, MaiBotPlugin, PluginConfigBase
+from maibot_sdk import API, CONFIG_RELOAD_SCOPE_SELF, ON_BOT_CONFIG_RELOAD, Field, HookHandler, MaiBotPlugin, PluginConfigBase
 from maibot_sdk.types import ErrorPolicy, HookMode, HookOrder
 
 from .chat_guard import (
@@ -87,11 +87,13 @@ class QQBotCommonPlugin(MaiBotPlugin):
     """为拆分后的 QQBot 功能插件提供跨实例公共能力与群聊协调。"""
 
     config_model: ClassVar[type[PluginConfigBase] | None] = CommonConfig
+    config_reload_subscriptions: ClassVar[Iterable[str]] = (ON_BOT_CONFIG_RELOAD,)
     _database: Path | None = None
 
     def __init__(self) -> None:
         super().__init__()
         self._chat_guard = GroupChatCoordinator()
+        self._self_id = ""
 
     @property
     def _settings(self) -> CommonConfig:
@@ -104,6 +106,7 @@ class QQBotCommonPlugin(MaiBotPlugin):
         self._chat_guard.clear()
         if not self._settings.plugin.enabled:
             return
+        await self._reload_self_id()
         self._store()
         self.ctx.logger.info("QQBot 迁移公共能力已加载，数据根=%s", self._runtime_root())
         try:
@@ -135,6 +138,18 @@ class QQBotCommonPlugin(MaiBotPlugin):
         if scope == CONFIG_RELOAD_SCOPE_SELF:
             self.ctx.logger.info("QQBot 迁移公共配置已更新: %s", version)
             await self.on_load()
+        elif scope == ON_BOT_CONFIG_RELOAD:
+            await self._reload_self_id()
+
+    async def _reload_self_id(self) -> None:
+        """加载时读取本机 QQ，消息 Hook 优先使用消息提供的协议身份。"""
+        try:
+            async with asyncio.timeout(2):
+                value = await self.ctx.config.get("bot.qq_account", "")
+            self._self_id = str(value or "").strip()
+        except Exception as exc:
+            self._self_id = ""
+            self.ctx.logger.warning("读取本机 QQ 失败: error_type=%s", type(exc).__name__)
 
     @API("qqbot.route.claim", description="为固定命令选择唯一 MaiBot 执行实例", version="1", public=True)
     async def claim_command(
@@ -300,7 +315,7 @@ class QQBotCommonPlugin(MaiBotPlugin):
         description="记录群消息 @/引用对象并清理错位触发标记，保留完整消息内容",
         mode=HookMode.BLOCKING,
         order=HookOrder.EARLY,
-        timeout_ms=1500,
+        timeout_ms=3000,
         error_policy=ErrorPolicy.SKIP,
     )
     async def observe_group_message(
@@ -330,7 +345,7 @@ class QQBotCommonPlugin(MaiBotPlugin):
         extra = info.get("additional_config") if isinstance(info, Mapping) else None
         self_id = str(extra.get("self_id") or "").strip() if isinstance(extra, Mapping) else ""
         if not self_id:
-            self_id = str(await self.ctx.config.get("bot.qq_account", "") or "").strip()
+            self_id = self._self_id
         real_seq = str(extra.get("napcat_group_real_seq") or "").strip() if isinstance(extra, Mapping) else ""
         accounts = set(self._settings.routing.bot_account_ids)
 
@@ -447,7 +462,7 @@ class QQBotCommonPlugin(MaiBotPlugin):
         if meta is None:
             return {"action": "continue"}
 
-        self_id = str(await self.ctx.config.get("bot.qq_account", "") or "").strip()
+        self_id = self._self_id
         accounts = set(self._settings.routing.bot_account_ids)
         database = self._database
         if not self_id or self_id not in accounts or database is None:
@@ -572,7 +587,7 @@ class QQBotCommonPlugin(MaiBotPlugin):
         now = time.time()
         self._chat_guard.record_self_sent(session_id, message_id, now)
         database = self._database
-        self_id = str(await self.ctx.config.get("bot.qq_account", "") or "").strip()
+        self_id = self._self_id
         if database is not None and self_id and group_id:
             try:
                 await asyncio.to_thread(self._chat_guard.touch_group_activity, database, group_id, self_id, now)
@@ -644,7 +659,7 @@ class QQBotCommonPlugin(MaiBotPlugin):
         sender_id = str(user_info.get("user_id") or "").strip() if isinstance(user_info, Mapping) else ""
         self_id = str(extra.get("self_id") or "").strip() if isinstance(extra, Mapping) else ""
         if not self_id:
-            self_id = str(await self.ctx.config.get("bot.qq_account", "") or "").strip()
+            self_id = self._self_id
         real_seq = str(extra.get("napcat_group_real_seq") or "").strip() if isinstance(extra, Mapping) else ""
         at_targets, quoted_id = extract_at_and_reply(raw)
         quoted_sender_id, quoted_is_self = await self._resolve_quoted_sender(session_id, quoted_id, self_id)

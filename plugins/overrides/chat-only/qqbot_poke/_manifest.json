@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "id": "mlj.qqbot-poke",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "name": "QQBot 戳一戳",
   "description": "MaiBot 原生拍一拍状态机、受控反拍和短时禁言插件。",
   "author": {
@@ -29,7 +29,7 @@
       "version_spec": ">=1.3.2,<2.0.0"
     }
   ],
-  "capabilities": ["api.call", "config.get", "llm.generate", "send.text"],
+  "capabilities": ["api.call", "config.get", "llm.generate", "send.text", "maisaka.context.append"],
   "i18n": {
     "default_locale": "zh-CN",
     "supported_locales": ["zh-CN"]

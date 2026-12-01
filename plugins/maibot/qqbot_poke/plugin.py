@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, ClassVar, Mapping
+from typing import Any, ClassVar, Mapping, cast
 
 import asyncio
 import random
@@ -103,7 +103,7 @@ class QQBotPokePlugin(MaiBotPlugin):
     @HookHandler(
         "chat.receive.before_process",
         name="qqbot_poke_notice_gate",
-        description="消费拍一拍通知并阻止其进入普通聊天和记忆链",
+        description="消费拍一拍通知、记录实际互动并拦截普通聊天触发",
         mode=HookMode.BLOCKING,
         order=HookOrder.EARLY,
         timeout_ms=150000,
@@ -116,50 +116,85 @@ class QQBotPokePlugin(MaiBotPlugin):
         notice = _parse_poke_notice(message)
         if notice is None:
             return {"action": "continue"}
+        settings = cast(PokeConfig, self.config)
+        sender = notice["sender_id"]
+        self_id = notice["self_id"]
+        if (not self_id or notice["target_id"] != self_id or not sender.isascii() or not sender.isdecimal()
+                or sender == self_id or sender in settings.routing.bot_account_ids):
+            return {"action": "abort"}
         try:
-            if self.config.plugin.enabled:
-                await self._handle_notice(notice, message)
+            if not settings.plugin.enabled:
+                outcome = "跳过：拍一拍互动已关闭"
+            elif not notice["group_id"]:
+                outcome = "跳过：当前只在群聊执行拍一拍互动"
+            else:
+                async with asyncio.timeout(140):
+                    outcome = await self._handle_notice(notice, _stream_id(message))
         except Exception as exc:
+            outcome = "跳过：处理或发送失败"
             self.ctx.logger.warning("戳一戳处理失败并保持静默: error_type=%s", type(exc).__name__)
+        await self._append_history(notice, message, outcome)
         return {"action": "abort"}
 
-    async def _handle_notice(self, notice: dict[str, str], message: object) -> None:
-        if not notice["group_id"] or notice["target_id"] != notice["self_id"]:
+    async def _append_history(self, notice: dict[str, str], message: object, outcome: str) -> None:
+        """按同一条通知写入事实和实际反应；只更新上下文。"""
+        stream_id = _stream_id(message)
+        if not stream_id or not isinstance(message, Mapping):
             return
-        if notice["sender_id"] in self.config.routing.bot_account_ids:
-            return
+        info = message.get("message_info")
+        user = info.get("user_info") if isinstance(info, Mapping) else None
+        name = str(user.get("user_cardname") or user.get("user_nickname") or "").strip() if isinstance(user, Mapping) else ""
+        sender = notice["sender_id"]
+        sender_label = f"{name}（QQ {sender}）" if name and name != sender else f"QQ {sender}"
+        event = f"[拍一拍事件] {sender_label} 拍了本机器人"
+        if notice["detail"]:
+            event = f"{event}。附带文字：{notice['detail']}"
+        reaction = f"[机器人反应] {outcome}"
+        try:
+            async with asyncio.timeout(2):
+                result = await self.ctx.call_capability(
+                    "maisaka.context.append", stream_id=stream_id,
+                    message_id=str(message.get("message_id") or ""), source_kind="plugin:mlj.qqbot-poke",
+                    visible_text="\n".join((event, reaction)),
+                    segments=[{"type": "text", "data": "\n".join((event, reaction))}],
+                )
+            if not isinstance(result, Mapping) or result.get("success") is not True:
+                self.ctx.logger.warning("拍一拍上下文写入未成功")
+        except Exception as exc:
+            self.ctx.logger.warning("拍一拍上下文写入失败: error_type=%s", type(exc).__name__)
 
+    async def _handle_notice(self, notice: dict[str, str], stream_id: str) -> str:
         async with self._mutex:
             if self._state.is_successful_mute_cooldown(notice["group_id"], notice["self_id"]):
-                return
+                return "跳过：禁言后的冷却期"
             observation = self._state.record(
                 notice["group_id"],
                 notice["self_id"],
                 notice["sender_id"],
             )
             if observation.state == POKE_STATE_MUTE:
-                await self._mute_sender(observation)
-                return
+                duration = await self._mute_sender(observation)
+                return f"禁言 {duration} 秒"
             acquired = self._state.acquire_ai(
                 notice["group_id"],
                 notice["self_id"],
                 lease_seconds=self.config.state.ai_lease_seconds,
             )
         if not acquired:
-            return
+            return "跳过：已有拍一拍决策在处理或仍在冷却"
 
         try:
             decision = await self._decide(observation)
             if decision is None:
-                return
+                return "跳过：决策格式无效"
             async with self._mutex:
                 if not self._state.is_current(
                     observation.group_id,
                     observation.self_id,
                     observation.generation,
                 ):
-                    return
-                await self._execute_decision(decision, observation, _stream_id(message))
+                    return "跳过：出现更新的拍一拍状态"
+                return await self._execute_decision(decision, observation, stream_id)
         finally:
             async with self._mutex:
                 self._state.release_ai(
@@ -193,28 +228,30 @@ class QQBotPokePlugin(MaiBotPlugin):
         decision: PokeDecision,
         observation: PokeObservation,
         stream_id: str,
-    ) -> None:
+    ) -> str:
         if decision.action == "skip":
-            return
+            return "跳过：决定保持安静"
         if decision.action == "poke_back":
             await self._call_adapter(
                 "adapter.napcat.message.send_poke",
                 user_id=observation.sender_id,
                 group_id=observation.group_id,
             )
-            return
+            return "回拍"
         if decision.action == "text":
             if not stream_id:
                 raise RuntimeError("拍一拍文字回复缺少 stream_id")
-            await self.ctx.send.text(decision.text, stream_id)
-            return
+            result = await self.ctx.send.text(decision.text, stream_id)
+            if result is not True and (not isinstance(result, Mapping) or result.get("success") is not True):
+                raise RuntimeError("拍一拍文字回复发送失败")
+            return f"已发送文字：{decision.text}"
         if decision.action == "mute" and observation.state == POKE_STATE_ARMED:
-            await self._mute_sender(observation)
+            duration = await self._mute_sender(observation)
             self._state.enter_mute(observation.group_id, observation.self_id)
-            return
+            return f"禁言 {duration} 秒"
         raise RuntimeError(f"不允许的拍一拍动作: {decision.action}")
 
-    async def _mute_sender(self, observation: PokeObservation) -> None:
+    async def _mute_sender(self, observation: PokeObservation) -> int:
         low = max(1, self.config.moderation.mute_duration_min_seconds)
         high = max(low, self.config.moderation.mute_duration_max_seconds)
         duration = random.SystemRandom().randint(low, high)
@@ -229,6 +266,8 @@ class QQBotPokePlugin(MaiBotPlugin):
             observation.self_id,
             cooldown_seconds=self.config.moderation.successful_mute_cooldown_seconds,
         )
+
+        return duration
 
     async def _display_name(self, group_id: str, user_id: str) -> str:
         result = await self.ctx.api.call(
@@ -293,7 +332,12 @@ def _parse_poke_notice(message: object) -> dict[str, str] | None:
     payload = additional.get("napcat_notice_payload")
     if not isinstance(payload, Mapping):
         return None
+    raw_info = payload.get("raw_info")
+    detail = [str(payload.get(key) or "").strip() for key in ("action", "suffix")]
+    if isinstance(raw_info, list) and not any(detail):
+        detail = [str(part.get("txt") or "").strip() for part in raw_info if isinstance(part, Mapping)]
     return {
+        "detail": " ".join(value for value in detail if value),
         "group_id": str(payload.get("group_id") or "").strip(),
         "sender_id": str(payload.get("user_id") or "").strip(),
         "target_id": str(payload.get("target_id") or "").strip(),
