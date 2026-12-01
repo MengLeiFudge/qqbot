@@ -32,6 +32,7 @@ from .vision_cache import VisionCache, vision_cache_key
 FOLLOWUP_WINDOW_SECONDS = 0.4
 STATIC_RULE_ORDER = (
     "qqbot_identity:static",
+    "qqbot_identity:relation",
     "qqbot_proactive:static",
     "qqbot_visual:static",
     "qqbot_web_search:static",

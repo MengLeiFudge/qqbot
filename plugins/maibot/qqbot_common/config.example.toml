@@ -17,4 +17,9 @@ enabled = true
 ambient_cooldown_seconds = 18.0
 self_followup_cooldown_seconds = 25.0
 bot_chatter_cooldown_seconds = 600.0
+# 只在本机 config.toml 填写专属小窝群号。
+intimate_group_ids = []
+intimate_ambient_cooldown_seconds = 3.0
+intimate_self_followup_cooldown_seconds = 8.0
+intimate_bot_chatter_cooldown_seconds = 45.0
 direct_followup_window_seconds = 30.0

@@ -72,6 +72,17 @@ class ChatGuardSection(PluginConfigBase):
     self_followup_cooldown_seconds: float = Field(default=25.0, ge=0.0, le=600.0, description="本机群聊回复后无新直接呼叫时的连环插话冷却秒数")
     bot_chatter_cooldown_seconds: float = Field(default=600.0, ge=0.0, le=3600.0, description="同群姐妹机器人之间明确艾特互动的共享冷却秒数")
     direct_followup_window_seconds: float = Field(default=30.0, ge=0.0, le=300.0, description="同一群友刚直接呼叫本机后的连续补充宽限秒数")
+    intimate_group_ids: list[str] = Field(default_factory=list, description="专属小窝群号列表，使用宽松冷却")
+    intimate_ambient_cooldown_seconds: float = Field(default=3.0, ge=0.0, le=600.0)
+    intimate_self_followup_cooldown_seconds: float = Field(default=8.0, ge=0.0, le=600.0)
+    intimate_bot_chatter_cooldown_seconds: float = Field(default=45.0, ge=0.0, le=3600.0)
+
+    def cooldowns_for(self, group_id: str) -> tuple[float, float, float]:
+        """依次返回群内插话、本机连发、姐妹互动冷却秒数。"""
+        if group_id in self.intimate_group_ids:
+            return (self.intimate_ambient_cooldown_seconds, self.intimate_self_followup_cooldown_seconds,
+                    self.intimate_bot_chatter_cooldown_seconds)
+        return self.ambient_cooldown_seconds, self.self_followup_cooldown_seconds, self.bot_chatter_cooldown_seconds
 
 
 class CommonConfig(PluginConfigBase):
@@ -368,12 +379,13 @@ class QQBotCommonPlugin(MaiBotPlugin):
             if self_id and self_id in at_targets:
                 database = self._database
                 if database is not None:
+                    _, _, bot_chatter_cooldown = self._settings.chat_guard.cooldowns_for(group_id)
                     try:
                         allowed_chatter = await asyncio.to_thread(
                             self._chat_guard.can_bot_chatter,
                             database,
                             group_id,
-                            self._settings.chat_guard.bot_chatter_cooldown_seconds,
+                            bot_chatter_cooldown,
                             now,
                         )
                     except sqlite3.Error:
@@ -470,6 +482,7 @@ class QQBotCommonPlugin(MaiBotPlugin):
 
         now = time.time()
         guard_cfg = self._settings.chat_guard
+        ambient_cooldown, self_followup_cooldown, bot_chatter_cooldown = guard_cfg.cooldowns_for(group_id)
 
         # 1. 目标是其他姐妹机器人发的消息：仅允许在被明确 @ 且共享冷却到期时偶尔互动
         if meta.sender_id and meta.sender_id in accounts and meta.sender_id != self_id:
@@ -481,7 +494,7 @@ class QQBotCommonPlugin(MaiBotPlugin):
                     database,
                     group_id,
                     self_id,
-                    guard_cfg.bot_chatter_cooldown_seconds,
+                    bot_chatter_cooldown,
                     now,
                 )
             except sqlite3.Error as exc:
@@ -525,7 +538,7 @@ class QQBotCommonPlugin(MaiBotPlugin):
             return {"action": "continue"}
 
         # 4. 群聊非直接呼叫（普通自由插话）：防单机连环插话 + 跨机同消息/同群短时防撞仲裁
-        if self._chat_guard.should_block_self_followup(session_id, now, guard_cfg.self_followup_cooldown_seconds):
+        if self._chat_guard.should_block_self_followup(session_id, now, self_followup_cooldown):
             return self._drop_reply(kwargs, session_id, "本机群聊刚回复过且无新直接呼叫，停止连环插话")
 
         if meta.real_seq and meta.real_seq.isascii() and meta.real_seq.isdecimal():
@@ -541,7 +554,7 @@ class QQBotCommonPlugin(MaiBotPlugin):
                 group_id=group_id,
                 message_id=claim_msg_id,
                 account_id=self_id,
-                ambient_cooldown_seconds=guard_cfg.ambient_cooldown_seconds,
+                ambient_cooldown_seconds=ambient_cooldown,
                 now=now,
             )
         except sqlite3.Error as exc:

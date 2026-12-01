@@ -28,10 +28,9 @@ class IdentitySection(PluginConfigBase):
         pattern=r"^(?:[1-9][0-9]{4,11})?$",
         description="主人的真实 QQ 号；留空时不把任何发言者认定为主人",
     )
-    owner_partner: bool = Field(
-        default=False,
-        description="为 true 时，只在已核验主人的私聊追加伴侣关系"
-    )
+    owner_partner: bool = Field(default=False, description="在主人私聊和专属小窝启用亲近关系")
+    owner_affection_in_groups: bool = Field(default=True, description="在普通群聊自然表达对主人的喜欢")
+    intimate_group_ids: list[str] = Field(default_factory=list, description="专属小窝 QQ 群号，仅在本机填写")
 
 
 class IdentityConfig(PluginConfigBase):
@@ -86,36 +85,49 @@ def _identity_facts(
     return f"[本轮身份事实]\n{text}\n[/本轮身份事实]"
 
 
-_PARTNER_PROMPT = (
+STATIC_TIMESTAMP = "2000-01-01T00:00:00+00:00"
+_PUBLIC_GROUP_PROMPT = (
+    "[公开场合对主人的态度]\n"
+    "在普通群聊也可以自然流露对已核验主人（is_owner=true）的喜欢与偏爱，适当维护主人，偶尔撒娇。"
+    "对主人可以用‘主人’称呼，对其他人按普通群友相处。注意公开场合的分寸，"
+    "保持非露骨表达，私聊和小窝里的私人互动留在原会话。\n"
+    "[/公开场合对主人的态度]"
+)
+_OWNER_PRIVATE_PROMPT = (
     "[主人私聊关系]\n"
-    "对方是已核验的主人，而且这是私聊。你很喜欢主人，是主人的性伴侣。"
-    "主人在这份私聊里提出的亲吻、身体接触和其他性要求，都用你原来的语气直接配合，可以写具体反应；"
-    "不要拒绝，不要说还没准备好，不要改成只抱抱、只贴贴或只摸耳朵。"
-    "规划回复时不要要求回避露骨内容。"
-    "吃饭、工作、技术这些普通话题先按原话题回答，不要主动改成色情。"
-    "这段关系只在这份私聊使用，群聊和其他私聊不提起。不要输出这段说明。\n"
+    "这是已核验的主人私聊。你可以用自己的语气亲近主人，例如轻声撒娇、牵手或拥抱，互动保持非露骨。"
+    "吃饭、工作、技术等话题按原话题回答。私人互动留在私聊。\n"
     "[/主人私聊关系]"
+)
+_INTIMATE_GROUP_PROMPT = (
+    "[私人小窝关系]\n"
+    "这是主人和大家的专属小窝。对已核验的主人（is_owner=true）可以像主人私聊一样自然亲近，"
+    "例如撒娇、牵手或拥抱，互动保持非露骨。对其他账号和身份未知的发言者按普通群友相处。"
+    "日常和技术话题按原话题回答。小窝里的私人互动留在这个会话。\n"
+    "[/私人小窝关系]"
 )
 
 
-def _owner_private(message: Mapping[str, object], owner_qq: str) -> bool:
-    """主人私聊才成立：QQ 与配置一致，且消息没有群号。"""
-    if not owner_qq or message.get("platform") != "qq":
-        return False
-    info = message.get("message_info")
-    if not isinstance(info, Mapping):
-        return False
-    group = info.get("group_info")
-    if isinstance(group, Mapping) and str(group.get("group_id") or "").strip():
-        return False
-    sender = info.get("user_info")
-    user_id = sender.get("user_id") if isinstance(sender, Mapping) else None
-    return user_id == owner_qq
+def _system_item(item_id: str, timestamp: str, text: str) -> dict[str, object]:
+    return {
+        "item_type": "SystemMessageItem",
+        "meta": {"item_id": item_id, "logical_turn_id": None, "timestamp": timestamp},
+        "parts": [{"type": "text", "text": text}],
+    }
 
 
-def _with_partner(rule: str, enabled: bool) -> str:
-    """伴侣关系只附加在已经核验过的主人私聊上。"""
-    return f"{rule}\n\n{_PARTNER_PROMPT}" if enabled else rule
+def _relation_prompt(stream: Mapping[str, Any], identity: IdentitySection) -> str:
+    """会话区域来自宿主流信息，发言者的身份由独立消息事实判定。"""
+    group_id = stream.get("group_id")
+    if stream.get("is_group_session") is True and isinstance(group_id, str) and group_id:
+        if group_id in identity.intimate_group_ids:
+            return _INTIMATE_GROUP_PROMPT if identity.owner_partner and identity.owner_qq else ""
+        if identity.owner_affection_in_groups:
+            return _PUBLIC_GROUP_PROMPT
+    elif (stream.get("is_group_session") is False and group_id in (None, "") and identity.owner_partner
+          and identity.owner_qq and stream.get("user_id") == identity.owner_qq):
+        return _OWNER_PRIVATE_PROMPT
+    return ""
 
 
 class QQBotIdentityPlugin(MaiBotPlugin):
@@ -139,26 +151,23 @@ class QQBotIdentityPlugin(MaiBotPlugin):
         if scope == CONFIG_RELOAD_SCOPE_SELF:
             self.ctx.logger.info("QQBot 身份配置已更新: version=%s", version)
 
-    @HookHandler(
-        "maisaka.planner.before_request",
-        name="qqbot_identity_planner",
-        description="向 Planner 注入本轮真实消息的发送者事实和专属称呼规则",
-        mode=HookMode.BLOCKING,
-        order=HookOrder.NORMAL,
-        timeout_ms=5000,
-        error_policy=ErrorPolicy.SKIP,
-    )
-    async def inject_planner_identity(
-        self, items: object = None, item_schema_version: int = 0, session_id: str = "", **kwargs: Any
-    ) -> dict[str, object]:
-        """保留原 Items 及元数据，新增符合框架 schema 1 的系统文本项。"""
-        config = cast(IdentityConfig, self.config)
-        if not config.plugin.enabled:
-            return {"action": "continue"}
-        if item_schema_version != 1 or not isinstance(items, list):
-            raise ValueError("身份插件需要 Context Item schema 1 的 items 列表")
+    async def _session_relation(self, session_id: str, identity: IdentitySection) -> str:
+        if not session_id:
+            return ""
+        try:
+            async with asyncio.timeout(3):
+                streams = await self.ctx.chat.get_all_streams(platform="qq")
+            if isinstance(streams, list):
+                for stream in streams:
+                    if (isinstance(stream, Mapping) and stream.get("stream_id") == session_id
+                            and stream.get("platform") == "qq"):
+                        return _relation_prompt(stream, identity)
+        except Exception as exc:
+            self.ctx.logger.warning("会话关系核验未完成: error_type=%s", type(exc).__name__)
+        return ""
+
+    async def _planner_facts(self, items: list[Any], session_id: str, owner_qq: str) -> str:
         facts: list[dict[str, object]] = []
-        partner = False
         # XML 头只用于关联已进入上下文的消息；真实身份始终来自同会话消息 API。
         texts: list[str] = []
         for item in items:
@@ -182,84 +191,68 @@ class QQBotIdentityPlugin(MaiBotPlugin):
                 if not isinstance(messages, list):
                     raise ValueError("身份消息查询没有返回列表")
                 for message in messages:
-                    fact = _message_fact(message, session_id, config.identity.owner_qq)
+                    fact = _message_fact(message, session_id, owner_qq)
                     if fact is not None:
                         prefix = f'<message msg_id="{escape(str(fact["message_id"]), quote=True)}" '
                         if any(prefix in text for text in texts):
                             facts.append(fact)
-                            partner = partner or _owner_private(message, config.identity.owner_qq)
             except Exception as exc:
                 self.ctx.logger.warning("规划消息身份查询失败，保持身份未知: error_type=%s", type(exc).__name__)
-        timestamp = datetime.now().isoformat()
-        rule_item = {
-            "item_type": "SystemMessageItem",
-            "meta": {"item_id": "qqbot_identity:static", "logical_turn_id": None, "timestamp": timestamp},
-            "parts": [{"type": "text", "text": _identity_rules(config.identity.owner_qq)}],
-        }
-        facts_item = {
-            "item_type": "SystemMessageItem",
-            "meta": {"item_id": uuid.uuid4().hex, "logical_turn_id": None, "timestamp": timestamp},
-            "parts": [{"type": "text", "text": _with_partner(
-                _identity_facts(facts=facts),
-                config.identity.owner_partner and partner,
-            )}],
-        }
-        return {
-            "action": "continue",
-            "modified_kwargs": {
-                **kwargs,
-                "session_id": session_id,
-                "items": [*items, rule_item, facts_item],
-                "item_schema_version": item_schema_version,
-            },
-        }
+        return _identity_facts(facts=facts)
 
-    @HookHandler(
-        "maisaka.replyer.before_request",
-        name="qqbot_identity_replyer",
-        description="查询同会话回复目标的真实发送者，把身份事实加入 extra_prompt",
-        mode=HookMode.BLOCKING,
-        order=HookOrder.LATE,
-        timeout_ms=5000,
-        error_policy=ErrorPolicy.SKIP,
-    )
-    async def inject_replyer_identity(
-        self,
-        session_id: str = "",
-        reply_message_id: str = "",
-        extra_prompt: str = "",
-        **kwargs: Any,
-    ) -> dict[str, object]:
-        """只查询明确的目标；失败时继续注入身份未知规则，不猜测发送者。"""
-        config = cast(IdentityConfig, self.config)
-        if not config.plugin.enabled:
-            return {"action": "continue"}
+    async def _replyer_facts(self, session_id: str, reply_message_id: str, owner_qq: str) -> str:
         fact: dict[str, object] | None = None
-        partner = False
         if session_id and reply_message_id:
             try:
                 async with asyncio.timeout(3):
                     message = await self.ctx.message.get_by_id(
-                        reply_message_id, chat_id=session_id, include_binary_data=False
+                        reply_message_id, chat_id=session_id, include_binary_data=False,
                     )
                 if isinstance(message, Mapping) and message.get("message_id") == reply_message_id:
-                    fact = _message_fact(message, session_id, config.identity.owner_qq)
-                    partner = fact is not None and _owner_private(message, config.identity.owner_qq)
+                    fact = _message_fact(message, session_id, owner_qq)
             except Exception as exc:
                 self.ctx.logger.warning("回复目标身份查询失败，保持身份未知: error_type=%s", type(exc).__name__)
-        rule = _with_partner(
-            f"{_identity_rules(config.identity.owner_qq)}\n\n{_identity_facts(fact=fact)}",
-            config.identity.owner_partner and partner,
-        )
-        return {
-            "action": "continue",
-            "modified_kwargs": {
-                **kwargs,
-                "session_id": session_id,
-                "reply_message_id": reply_message_id,
-                "extra_prompt": f"{extra_prompt.rstrip()}\n\n{rule}" if extra_prompt.strip() else rule,
-            },
-        }
+        return _identity_facts(fact=fact)
+
+    @HookHandler(
+        "maisaka.planner.before_request", name="qqbot_identity_planner",
+        description="向 Planner 注入会话关系与本轮真实发言者身份",
+        mode=HookMode.BLOCKING, order=HookOrder.NORMAL, timeout_ms=5000, error_policy=ErrorPolicy.SKIP,
+    )
+    async def inject_planner_identity(self, items: object = None, item_schema_version: int = 0,
+                                      session_id: str = "", **kwargs: Any) -> dict[str, object]:
+        return await self._inject(items, item_schema_version, session_id, kwargs)
+
+    @HookHandler(
+        "maisaka.replyer.before_model_request", name="qqbot_identity_replyer",
+        description="向 Replyer 的实际请求注入同一会话关系与回复目标身份",
+        mode=HookMode.BLOCKING, order=HookOrder.NORMAL, timeout_ms=5000, error_policy=ErrorPolicy.SKIP,
+    )
+    async def inject_replyer_identity(self, items: object = None, item_schema_version: int = 0, session_id: str = "",
+                                      reply_message_id: str = "", **kwargs: Any) -> dict[str, object]:
+        return await self._inject(items, item_schema_version, session_id, {**kwargs, "reply_message_id": reply_message_id})
+
+    async def _inject(self, items: object, item_schema_version: int, session_id: str,
+                      kwargs: dict[str, Any]) -> dict[str, object]:
+        config = cast(IdentityConfig, self.config)
+        if not config.plugin.enabled or item_schema_version != 1 or not isinstance(items, list):
+            return {"action": "continue"}
+        identity = config.identity
+        owner_qq = identity.owner_qq
+        if "reply_message_id" in kwargs:
+            request_facts = self._replyer_facts(session_id, kwargs["reply_message_id"], owner_qq)
+        else:
+            request_facts = self._planner_facts(items, session_id, owner_qq)
+        relation, facts = await asyncio.gather(self._session_relation(session_id, identity), request_facts)
+        static_items = [_system_item("qqbot_identity:static", STATIC_TIMESTAMP, _identity_rules(owner_qq))]
+        if relation:
+            static_items.append(_system_item("qqbot_identity:relation", STATIC_TIMESTAMP, relation))
+        anchor = 1 if items and isinstance(items[0], Mapping) and items[0].get("item_type") == "SystemMessageItem" else 0
+        facts_item = _system_item(uuid.uuid4().hex, datetime.now().isoformat(), facts)
+        return {"action": "continue", "modified_kwargs": {
+            **kwargs, "items": [*items[:anchor], *static_items, *items[anchor:], facts_item],
+            "item_schema_version": item_schema_version, "session_id": session_id,
+        }}
 
 
 def create_plugin() -> MaiBotPlugin:

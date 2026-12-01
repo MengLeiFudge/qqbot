@@ -5,5 +5,8 @@ config_version = "0.1.0"
 [identity]
 # 在本机 config.toml 中填写真实主人 QQ；留空表示不认定主人。
 owner_qq = ""
-# 为 true 时，只在已核验主人的私聊追加伴侣关系。蓝铃保持 false。
+# 在已核验的主人私聊和专属小窝使用亲近关系规则。
 owner_partner = false
+owner_affection_in_groups = true
+# 只在本机 config.toml 填写真实群号。
+intimate_group_ids = []
