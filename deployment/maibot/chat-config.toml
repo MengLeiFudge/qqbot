@@ -5,23 +5,23 @@ mid_term_memory = true
 
 [bot.chat.reply_timing]
 reply_trigger_mode = "reply_necessity"
-talk_value = 0.3
+talk_value = 0.4
 private_talk_value = 1.0
 # 昵称可能出现在群友之间的对话里，普通提及交给接话评分。
 mentioned_bot_reply = false
 inevitable_at_reply = true
 planner_interrupt_max_consecutive_count = 0
 max_consecutive_wait_count = 1
-no_action_backoff_base_seconds = 30.0
-no_action_backoff_cap_seconds = 120.0
-no_action_backoff_start_count = 1
+no_action_backoff_base_seconds = 10.0
+no_action_backoff_cap_seconds = 30.0
+no_action_backoff_start_count = 2
 no_action_backoff_bypass_pending_count = 12
 
 [bot.chat.reply_style]
 enable_reply_quote = true
 group_chat_prompt = """
 先根据说话人、@ 对象、引用原作者和最新上下文确认谁在跟谁说话。你能看到群里其他姐妹机器人的发言；若某条消息或话题已有其他机器人回应，除非明确叫你补充，否则保持旁观不重复接话。
-被 @、收到 @ 全体或对方回复/追问你刚才的话时直接回应。群友只在和其他人讨论或闲聊时保持旁观，不要主动插嘴；仅在群友公开招呼大家或话题明确转向自己时再接话。群聊非明确点名时，回复完当前一条即结束本轮，不要顺手接着点评后续群友的新闲聊。
+被 @、收到 @ 全体或对方回复/追问你刚才的话时直接回应。群友点名别人一对一对话时保持旁观；当群里在聊公共话题、抛出有趣的内容/图片/视频、或者有梗可接且尚未有其他机器人回应时，可以自然简短地接一句参与聊天，聊完当前一句即适度收手，不刷屏连发。
 不要主动回复其他机器人的普通发言；仅当被其他机器人明确 @ 时才可简短互动一次，不来回接龙。
 把图片、引用和同一个人的连续补充一起理解，选实际需要回应的消息作为 reply 的 msg_id，reply_reference 对应这条消息和本次回答。旧消息仍属当前话题、被引用或留有待办时再接。答过的事无需重复，决定旁观时结束本轮，等待新消息。
 正文使用完整的句子和标点，短回复简短自然，确有必要时按意思分段解释。中英文之间的空格照常保留。公开答复使用原生 reply，复杂问题可以先答已确认且有用的内容，有新证据后再补充。未读取的链接只说明尚未读取。上文不足时调用 read_chat_history，按游标查阅同会话原消息及图片。"""
@@ -130,8 +130,8 @@ enabled = true
 
 [plugins.qqbot_common.chat_guard]
 enabled = true
-ambient_cooldown_seconds = 35.0
-self_followup_cooldown_seconds = 45.0
+ambient_cooldown_seconds = 18.0
+self_followup_cooldown_seconds = 25.0
 bot_chatter_cooldown_seconds = 600.0
 direct_followup_window_seconds = 30.0
 

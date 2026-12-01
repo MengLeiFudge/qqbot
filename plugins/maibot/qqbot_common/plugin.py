@@ -68,8 +68,8 @@ class ChatGuardSection(PluginConfigBase):
     __ui_order__ = 3
 
     enabled: bool = Field(default=True, description="启用群聊防乱插话、防互回与多机防撞仲裁")
-    ambient_cooldown_seconds: float = Field(default=35.0, ge=0.0, le=600.0, description="同群任一机器人回复后其他自由插话的冷却秒数")
-    self_followup_cooldown_seconds: float = Field(default=45.0, ge=0.0, le=600.0, description="本机群聊回复后无新直接呼叫时的连环插话冷却秒数")
+    ambient_cooldown_seconds: float = Field(default=18.0, ge=0.0, le=600.0, description="同群任一机器人回复后其他自由插话的冷却秒数")
+    self_followup_cooldown_seconds: float = Field(default=25.0, ge=0.0, le=600.0, description="本机群聊回复后无新直接呼叫时的连环插话冷却秒数")
     bot_chatter_cooldown_seconds: float = Field(default=600.0, ge=0.0, le=3600.0, description="同群姐妹机器人之间明确艾特互动的共享冷却秒数")
     direct_followup_window_seconds: float = Field(default=30.0, ge=0.0, le=300.0, description="同一群友刚直接呼叫本机后的连续补充宽限秒数")
 
