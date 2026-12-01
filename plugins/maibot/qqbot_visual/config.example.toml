@@ -6,6 +6,14 @@ search_enabled = true
 watch_enabled = true
 max_search_results = 5
 
+[asr]
+enabled = true
+endpoint = "https://api.deepseek.com/v1/tools/asr"
+api_key = ""
+chunk_seconds = 90
+max_chunks = 7
+timeout_seconds = 60.0
+
 [plugin]
 enabled = true
 config_version = "0.2.0"

@@ -138,7 +138,7 @@ class NapCatFileApiMixin(NapCatApiSupportMixin):
         """
         return await self._call_napcat_action("do_group_album_comment", params)
 
-    @API("adapter.napcat.file.download_file", description="下载文件", version="1", public=True)
+    @API("adapter.napcat.file.download_file", description="下载文件", version="1", public=True, timeout_ms=120000)
     async def api_action_download_file(self, params: NapCatApiParamsInput = None) -> Dict[str, Any]:
         """调用 NapCat 的 ``download_file`` 动作。
 
@@ -148,7 +148,7 @@ class NapCatFileApiMixin(NapCatApiSupportMixin):
         Returns:
             Dict[str, Any]: NapCat 返回的原始响应字典。
         """
-        return await self._call_napcat_action("download_file", params)
+        return await self._call_napcat_action("download_file", params, timeout_sec=120.0)
 
     @API("adapter.napcat.file.download_file_image_stream", description="下载图片文件流", version="1", public=True)
     async def api_action_download_file_image_stream(self, params: NapCatApiParamsInput = None) -> Dict[str, Any]:
@@ -198,7 +198,7 @@ class NapCatFileApiMixin(NapCatApiSupportMixin):
         """
         return await self._call_napcat_action("download_fileset", params)
 
-    @API("adapter.napcat.file.get_file", description="获取文件", version="1", public=True)
+    @API("adapter.napcat.file.get_file", description="获取文件", version="1", public=True, timeout_ms=120000)
     async def api_action_get_file(self, params: NapCatApiParamsInput = None) -> Dict[str, Any]:
         """调用 NapCat 的 ``get_file`` 动作。
 
@@ -208,7 +208,7 @@ class NapCatFileApiMixin(NapCatApiSupportMixin):
         Returns:
             Dict[str, Any]: NapCat 返回的原始响应字典。
         """
-        return await self._call_napcat_action("get_file", params)
+        return await self._call_napcat_action("get_file", params, timeout_sec=120.0)
 
     @API("adapter.napcat.file.get_fileset_id", description="获取文件集 ID", version="1", public=True)
     async def api_action_get_fileset_id(self, params: NapCatApiParamsInput = None) -> Dict[str, Any]:
@@ -282,7 +282,7 @@ class NapCatFileApiMixin(NapCatApiSupportMixin):
         """
         return await self._call_napcat_action("get_group_file_system_info", params)
 
-    @API("adapter.napcat.file.get_group_file_url", description="获取群文件URL", version="1", public=True)
+    @API("adapter.napcat.file.get_group_file_url", description="获取群文件URL", version="1", public=True, timeout_ms=120000)
     async def api_action_get_group_file_url(self, params: NapCatApiParamsInput = None) -> Dict[str, Any]:
         """调用 NapCat 的 ``get_group_file_url`` 动作。
 
@@ -292,7 +292,7 @@ class NapCatFileApiMixin(NapCatApiSupportMixin):
         Returns:
             Dict[str, Any]: NapCat 返回的原始响应字典。
         """
-        return await self._call_napcat_action("get_group_file_url", params)
+        return await self._call_napcat_action("get_group_file_url", params, timeout_sec=120.0)
 
     @API("adapter.napcat.file.get_group_files_by_folder", description="获取群文件夹文件列表", version="1", public=True)
     async def api_action_get_group_files_by_folder(self, params: NapCatApiParamsInput = None) -> Dict[str, Any]:
@@ -342,7 +342,7 @@ class NapCatFileApiMixin(NapCatApiSupportMixin):
         """
         return await self._call_napcat_action("get_online_file_msg", params)
 
-    @API("adapter.napcat.file.get_private_file_url", description="获取私聊文件URL", version="1", public=True)
+    @API("adapter.napcat.file.get_private_file_url", description="获取私聊文件URL", version="1", public=True, timeout_ms=120000)
     async def api_action_get_private_file_url(self, params: NapCatApiParamsInput = None) -> Dict[str, Any]:
         """调用 NapCat 的 ``get_private_file_url`` 动作。
 
@@ -352,7 +352,7 @@ class NapCatFileApiMixin(NapCatApiSupportMixin):
         Returns:
             Dict[str, Any]: NapCat 返回的原始响应字典。
         """
-        return await self._call_napcat_action("get_private_file_url", params)
+        return await self._call_napcat_action("get_private_file_url", params, timeout_sec=120.0)
 
     @API("adapter.napcat.file.get_qun_album_list", description="获取群相册列表", version="1", public=True)
     async def api_action_get_qun_album_list(self, params: NapCatApiParamsInput = None) -> Dict[str, Any]:

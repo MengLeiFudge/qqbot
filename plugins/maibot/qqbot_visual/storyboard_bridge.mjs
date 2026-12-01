@@ -10,7 +10,7 @@ try {
     input: options.input,
     from: options.from ?? 0,
     to: options.to,
-    transcript: 'auto',
+    transcript: 'off',
     transcriptFile: options.transcriptFile,
     strategy: options.detail ? 'full' : 'compact',
     minFrames: options.detail ? 4 : 0,

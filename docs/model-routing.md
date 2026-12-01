@@ -7,12 +7,15 @@
 | 聊天、规划、读图、记忆整理等文本生成 | `http://127.0.0.1:8317/v1`，模型 `qqbot-deepseek-flash`，CPA 客户端密钥 | MaiBot `config/model_config.toml` 的生成 provider |
 | 图像生成 | 同一 CPA 地址及客户端密钥 | 云栖的 `qqbot_draw/config.toml` |
 | MaiBot 联网搜索 | DeepSeek 官网 Responses，原有官网密钥 | 各实例 `qqbot_web_search/config.toml`；使用说明见插件 README |
+| 视频音频转写 | DeepSeek 官网 `POST https://api.deepseek.com/v1/tools/asr`，官网 Bearer 密钥 | 各实例 `qqbot_visual/config.toml` 的 `[asr]` |
 | `qwen3.7-text-embedding` | 原百炼嵌入地址与凭据 | 各实例原嵌入 provider |
 | `qwen3-rerank` | 原百炼重排序地址与凭据 | 云栖的 `qqbot_dsp_index/config.toml` |
 
 嵌入与重排序仍待 CPA 支持，尚未纳入统一入口。不要仅因模型出现在 CPA 配置或 `/models` 列表，就替换这两类地址。迁移前需确认 `/embeddings`、重排序请求体与返回格式均兼容，保持向量维度和模型名称，避免损坏既有索引与记忆召回。
 
 联网搜索单独保留官网：CPA 的 OpenAI 兼容转换链可能只保留函数工具，丢弃 Responses 原生 `web_search`。普通模型不再附加原生搜索工具；MaiBot 通过本地函数工具显式执行官网搜索。只有实际返回已完成的搜索调用和结果，才能称为联网证据。搜索配置及其密钥不随普通 provider 一起替换。
+
+视频精读以 multipart `file` 上传选定片段的 WAV 音频。`[asr].api_key` 留空时读取本实例 `qqbot_web_search` 的 `[search].api_key`，沿用官网直连设置。调度及共享缓存见[视频研究](../plugins/maibot/qqbot_visual/VIDEO.md)。
 
 模型名称由机器人请求配置保持；CPA 内部的同名模型别名、渠道优先级与实际上游由 CPA 管理。若要求固定上游，必须另行核对 CPA 的渠道配置，不能把同名请求等同于同一个供应商。
 

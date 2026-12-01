@@ -59,11 +59,11 @@ async def read_overview(
 
 async def read_existing_subtitles(
     video: Path, folder: Path, ffmpeg: str, streams: list[Mapping[str, Any]],
-    command: Callable[..., Awaitable[bytes]],
+    command: Callable[..., Awaitable[bytes]], *, subtitle: Path | None = None,
 ) -> tuple[str, str]:
     """先读已有字幕；无字幕时明确说明，密集OCR留给模型选择的细读片段。"""
-    for suffix in ('.srt', '.vtt', '.ass', '.ssa'):
-        sidecar = video.with_suffix(suffix)
+    sidecars = [video.with_suffix(suffix) for suffix in ('.srt', '.vtt', '.ass', '.ssa')]
+    for sidecar in ([subtitle] if subtitle is not None else []) + sidecars:
         if sidecar.is_file():
             try:
                 raw = await asyncio.to_thread(sidecar.read_bytes)
@@ -72,7 +72,7 @@ async def read_existing_subtitles(
                 except UnicodeDecodeError:
                     text = raw.decode('utf-16' if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else 'gb18030')
                 if text.strip():
-                    return f'同名字幕文件{suffix}', text
+                    return ('视频来源提供的字幕' if sidecar == subtitle else f'同名字幕文件{sidecar.suffix}'), text
             except (OSError, UnicodeError) as exc:
                 return '字幕未读取', f'现成字幕读取失败：{type(exc).__name__}；需要时细读对应片段。'
     text_codecs = {'subrip', 'ass', 'ssa', 'mov_text', 'webvtt', 'text'}

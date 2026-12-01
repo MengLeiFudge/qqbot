@@ -58,10 +58,7 @@
         "qqbot_desire",
         "qqbot_scene"
       ],
-      "excludeFiles": [
-        "qqbot_visual/bilibili_search.py",
-        "qqbot_visual/video_overview.py"
-      ]
+      "excludeFiles": []
     },
     "yelin": {
       "excludeFiles": []
