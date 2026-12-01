@@ -125,8 +125,22 @@ retry_interval = 1
 enable_chat_list_filter = false
 ban_user_id = []
 
-[plugins.qqbot_reply_guard.plugin]
+[plugins.qqbot_reply_timing.plugin]
 enabled = true
+
+[plugins.qqbot_common.chat_guard]
+enabled = true
+ambient_cooldown_seconds = 35.0
+self_followup_cooldown_seconds = 45.0
+bot_chatter_cooldown_seconds = 600.0
+direct_followup_window_seconds = 30.0
+
+[plugins.qqbot_common.routing]
+database_path = "data/shared/command_claims.sqlite3"
+
+[plugins."org_orge-8_better-diary".export]
+# 相对于各账号工作区，配置同步时转为本机绝对路径。
+directory = "日记/better-diary"
 
 [plugins.qqbot_web_search.search]
 timeout_seconds = 120

@@ -517,7 +517,7 @@ class _Fonts:
 
 def _find_font_path() -> str | None:
     candidates = (
-        os.environ.get("QQBOT_MENU_FONT", ""),
+        os.environ.get("QQBOT_USAGE_FONT", ""),
         "C:/Windows/Fonts/msyh.ttc",
         "C:/Windows/Fonts/msyhbd.ttc",
         "C:/Windows/Fonts/simhei.ttf",

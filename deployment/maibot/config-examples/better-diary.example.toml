@@ -30,3 +30,7 @@ probe_max_tokens = false
 # 本机只填写身份插件配置的主人 QQ。
 admin_ids = []
 allow_all_users = false
+
+[export]
+# 共用聊天配置同步时填写各账号的绝对路径；独立部署可自行填写。
+directory = ""

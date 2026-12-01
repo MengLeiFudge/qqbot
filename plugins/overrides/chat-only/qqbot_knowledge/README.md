@@ -4,9 +4,9 @@
 
 ## Shared DSP retrieval
 
-DSP knowledge has one physical owner: Yunqi's AstrBot `dsp-major-mods` vector knowledge base. For Planner and Replyer requests, this plugin sends the bounded current query and structured group ID to `http://127.0.0.1:8081/v1/knowledge/dsp/search`.
+Yunqi's MaiBot runs `qqbot_dsp_index` and holds the shared DSP source corpus and vector index. For Planner and Replyer requests, `qqbot_knowledge` sends the current query and structured group ID to `http://127.0.0.1:8081/v1/knowledge/dsp/search`.
 
-The AstrBot service decides whether the query belongs to DSP. New matching questions use Qwen embedding recall, AstrBot's dense/sparse fusion, and `qwen3-rerank`. Complete greetings, acknowledgements, thanks, and messages without textual content skip paid retrieval. Successful results are shared in an AstrBot-owned memory cache for up to one hour, bounded to 128 queries and invalidated when indexed sources change. Identical concurrent questions reuse one retrieval. Returned evidence is injected into Yelin's existing model request, so Yelin's own chat model still writes the final response. Yelin does not store, update, or embed a second DSP corpus.
+The service checks whether the query concerns DSP, then combines dense and sparse retrieval and reranks the candidates. It shares successful results across clients and invalidates the cache when the index changes. Each of the four bots injects the returned evidence into its own model request.
 
 The shared corpus covers the authoritative source and structured gameplay data for:
 

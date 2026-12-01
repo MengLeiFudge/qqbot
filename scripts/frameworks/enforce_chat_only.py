@@ -14,10 +14,10 @@ PROJECT_ROOT = Path.cwd()
 PLUGIN_ROOT = PROJECT_ROOT / "plugins"
 ALLOWED_PLUGINS = frozenset({
     "napcat_adapter", "cpa_session", "qqbot_knowledge", "qqbot_poke", "qqbot_identity", "qqbot_visual", "qqbot_web_search", "qqbot_reply_timing",
-    "org_orge-8_better-diary", "qqbot_diary", "qqbot_workspace", "qqbot_proactive", "qqbot_reply_guard",
-    "qqbot_common", "qqbot_command_router", "qqbot_arc", "qqbot_comic", "qqbot_draw", "qqbot_factorio",
-    "qqbot_group", "qqbot_kun", "qqbot_lolicon", "qqbot_meme", "qqbot_menu", "qqbot_reread",
-    "qqbot_sakura", "qqbot_shapez", "qqbot_usage",
+    "org_orge-8_better-diary", "qqbot_workspace", "qqbot_proactive",
+    "qqbot_common", "qqbot_arc", "qqbot_comic", "qqbot_draw", "qqbot_factorio",
+    "qqbot_group", "qqbot_kun", "qqbot_lolicon", "qqbot_meme", "qqbot_reread",
+    "qqbot_shapez", "qqbot_usage",
 })
 PLUGIN_MANAGEMENT_CONFIG = PROJECT_ROOT / "src" / "plugins" / "built_in" / "plugin_management" / "config.toml"
 PLUGIN_SECTION_RE = re.compile(

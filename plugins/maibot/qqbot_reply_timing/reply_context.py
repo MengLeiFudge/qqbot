@@ -4,7 +4,7 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from datetime import datetime
 from html import escape
-from typing import Any, ClassVar, cast
+from typing import Any
 
 import asyncio
 import json
@@ -12,31 +12,11 @@ import re
 import time
 import uuid
 
-from maibot_sdk import CONFIG_RELOAD_SCOPE_SELF, Field, HookHandler, MaiBotPlugin, PluginConfigBase, Tool
+from maibot_sdk import HookHandler, MaiBotPlugin, Tool
 from maibot_sdk.types import ErrorPolicy, HookMode, HookOrder
 
 PRIVATE_MESSAGE_SETTLE_SECONDS = 2.0
 QQ_MESSAGE_PREFIX = re.compile(r'^<message msg_id="(-?[0-9]+)" [^\n]*>\n')
-
-
-class PluginSection(PluginConfigBase):
-    """连发收集与普通引用展开的启用状态。"""
-
-    enabled: bool = Field(default=False, description="收集主人连发和引用")
-    config_version: str = Field(default="0.1.0", description="配置版本")
-
-
-class GuardSection(PluginConfigBase):
-    """目标实例；主人账号复用身份配置。"""
-
-    bot_qq: str = Field(default="3600812036", pattern=r"^[1-9][0-9]{4,11}$", description="目标机器人 QQ")
-
-
-class GuardConfig(PluginConfigBase):
-    """插件本机配置。"""
-
-    plugin: PluginSection = Field(default_factory=PluginSection)
-    guard: GuardSection = Field(default_factory=GuardSection)
 
 
 def _meta(turn_id: str | None = None) -> dict[str, object]:
@@ -125,74 +105,60 @@ def _called_reply(items: object) -> bool:
     return False
 
 
-class QQBotReplyGuardPlugin(MaiBotPlugin):
-    """收集连发和引用，并提供原始消息时间。"""
-
-    config_model: ClassVar[type[PluginConfigBase] | None] = GuardConfig
+class ReplyContext(MaiBotPlugin):
+    """回复插件的连发、引用、消息时间和补调用。"""
 
     def __init__(self) -> None:
-        """创建有界瞬时状态，加载失败时也可以安全卸载。"""
         super().__init__()
-        self._active = False
         self._settled_message_id = ""
-        self._received: OrderedDict[str, tuple[str, float]] = OrderedDict()
+        self._context_received: OrderedDict[str, tuple[str, float]] = OrderedDict()
         self._reply_nudged: set[str] = set()
         self._replied: set[str] = set()
 
-    async def on_load(self) -> None:
-        """启用连发收集、引用展开和消息时间。"""
-        self._active = True
-        self.ctx.logger.info("连发收集、引用与消息时间已加载，启用=%s",
-                             cast(GuardConfig, self.config).plugin.enabled)
+    def _enabled(self) -> bool:
+        raise NotImplementedError
 
-    async def on_unload(self) -> None:
-        """停止收集连发并清理瞬时状态。"""
-        self._active = False
+    def _clear_reply_context(self) -> None:
         self._settled_message_id = ""
-        self._received.clear()
+        self._context_received.clear()
         self._reply_nudged.clear()
         self._replied.clear()
 
-    async def on_config_update(self, scope: str, config_data: dict[str, object], version: str) -> None:
-        """配置变化后清空旧的连发收集标识。"""
-        del config_data, version
-        if scope == CONFIG_RELOAD_SCOPE_SELF:
-            self._settled_message_id = ""
-            self._received.clear()
-
     @HookHandler(
-        "chat.receive.before_process", name="qqbot_reply_guard_receive",
+        "chat.receive.before_process", name="qqbot_reply_context_receive",
         description="记录消息接收时间，让连发收集窗口包含已经经过的处理时间",
         mode=HookMode.BLOCKING, order=HookOrder.EARLY, timeout_ms=1000, error_policy=ErrorPolicy.SKIP,
     )
-    async def receive(self, message: object = None, **kwargs: Any) -> dict[str, object]:
+    async def receive_reply_context(self, message: object = None, **kwargs: Any) -> dict[str, object]:
         """只记录源消息标识和单调时钟；相同消息重复投递不延长窗口。"""
         del kwargs
-        if self._active and cast(GuardConfig, self.config).plugin.enabled and isinstance(message, Mapping):
+        if self._enabled() and isinstance(message, Mapping):
             session_id, message_id = message.get("session_id"), message.get("message_id")
             if (message.get("platform") == "qq" and isinstance(session_id, str) and session_id
                     and isinstance(message_id, str) and message_id):
-                previous = self._received.get(session_id)
+                previous = self._context_received.get(session_id)
                 if previous is None or previous[0] != message_id:
                     self._reply_nudged.discard(session_id)
                     self._replied.discard(session_id)
-                    self._received[session_id] = (message_id, time.monotonic())
-                    self._received.move_to_end(session_id)
-                    if len(self._received) > 128:
-                        self._received.popitem(last=False)
+                    self._context_received[session_id] = (message_id, time.monotonic())
+                    self._context_received.move_to_end(session_id)
+                    if len(self._context_received) > 128:
+                        oldest, _ = self._context_received.popitem(last=False)
+                        self._reply_nudged.discard(oldest)
+                        self._replied.discard(oldest)
         return {"action": "continue"}
 
     async def _pending_message_id(self, session_id: str) -> str:
         """只接受身份配置对应的 QQ 私聊，且最近消息必须仍由主人发送。"""
-        config = cast(GuardConfig, self.config)
-        if not self._active or not config.plugin.enabled or not session_id:
+        if not self._enabled() or not session_id:
             return ""
-        if await self.ctx.config.get("bot.qq_account", "") != config.guard.bot_qq:
+        bot_qq = str(await self.ctx.config.get("bot.qq_account", ""))
+        if not bot_qq.isdecimal():
             return ""
         identity = await self.ctx.config.get_plugin("mlj.qqbot-identity")
-        section = identity.get("identity")
+        section = identity.get("identity") if isinstance(identity, Mapping) else None
         owner = section.get("owner_qq") if isinstance(section, Mapping) else None
-        if not isinstance(owner, str) or not owner.isdecimal() or owner == config.guard.bot_qq:
+        if not isinstance(owner, str) or not owner.isdecimal() or owner == bot_qq:
             return ""
         stream = await self.ctx.chat.get_stream_by_user_id(owner, platform="qq")
         if not isinstance(stream, Mapping) or stream.get("stream_id") != session_id:
@@ -216,10 +182,11 @@ class QQBotReplyGuardPlugin(MaiBotPlugin):
         message_id = message.get("message_id")
         if sender.get("user_id") != owner or not isinstance(message_id, str):
             return ""
-        return message_id if self._active and config is self.config and config.plugin.enabled else ""
+        return message_id if self._enabled() else ""
 
     async def _quote_context(self, session_id: str, message_id: str) -> str:
         """只展开本轮消息的同会话普通引用，不递归或持久化引用正文。"""
+        bot_qq = str(await self.ctx.config.get("bot.qq_account", ""))
         message = await self.ctx.message.get_by_id(message_id, chat_id=session_id, include_binary_data=False)
         if not isinstance(message, Mapping) or message.get("session_id") != session_id or message.get("message_id") != message_id:
             return ""
@@ -246,7 +213,7 @@ class QQBotReplyGuardPlugin(MaiBotPlugin):
                 if isinstance(sender, Mapping) and isinstance(text, str) and text.strip():
                     reference.update({
                         "status": "同会话原文",
-                        "speaker": "bot" if sender.get("user_id") == cast(GuardConfig, self.config).guard.bot_qq else "对方",
+                        "speaker": "bot" if sender.get("user_id") == bot_qq else "对方",
                         "timestamp": quoted.get("timestamp"), "text": text,
                     })
             references.append(reference)
@@ -260,7 +227,7 @@ class QQBotReplyGuardPlugin(MaiBotPlugin):
 
     @HookHandler(
         "maisaka.planner.before_request",
-        name="qqbot_reply_guard_prepare",
+        name="qqbot_reply_context_prepare",
         description="收集主人连续消息并提供同会话引用原文",
         mode=HookMode.BLOCKING,
         order=HookOrder.LATE,
@@ -301,7 +268,7 @@ class QQBotReplyGuardPlugin(MaiBotPlugin):
             # 从消息接收时算连发窗口；上下文准备已花掉的时间不再重复等待。
             # 新消息仍由原生中断流程重新收集，不把补充拼入旧请求。
             self._settled_message_id = message_id
-            received = self._received.get(session_id)
+            received = self._context_received.get(session_id)
             elapsed = max(0.0, time.monotonic() - received[1]) if received and received[0] == message_id else 0.0
             wait = max(0.0, PRIVATE_MESSAGE_SETTLE_SECONDS - elapsed)
             if wait:
@@ -323,18 +290,15 @@ class QQBotReplyGuardPlugin(MaiBotPlugin):
         }}
 
     @HookHandler(
-        "maisaka.planner.before_request", name="qqbot_reply_guard_planner_time",
+        "maisaka.planner.before_request", name="qqbot_reply_context_planner_time",
         description="提供本轮 QQ 消息的完整原始时间与当前处理时间",
         mode=HookMode.BLOCKING, order=HookOrder.LATE, timeout_ms=3000, error_policy=ErrorPolicy.SKIP,
     )
     async def inject_planner_time(
         self, session_id: str = "", items: object = None, item_schema_version: int = 0, **kwargs: Any,
     ) -> dict[str, object]:
-        config = cast(GuardConfig, self.config)
-        if (not self._active or not config.plugin.enabled or not session_id
+        if (not self._enabled() or not session_id
                 or item_schema_version != 1 or not isinstance(items, list)):
-            return {"action": "continue"}
-        if await self.ctx.config.get("bot.qq_account", "") != config.guard.bot_qq:
             return {"action": "continue"}
         timestamps: dict[str, datetime | None] = {}
         for item in items:
@@ -364,17 +328,14 @@ class QQBotReplyGuardPlugin(MaiBotPlugin):
         }}
 
     @HookHandler(
-        "maisaka.replyer.before_request", name="qqbot_reply_guard_target_time",
+        "maisaka.replyer.before_request", name="qqbot_reply_context_target_time",
         description="按实际回复目标提供原始时间与当前处理时间",
         mode=HookMode.BLOCKING, order=HookOrder.LATE, timeout_ms=5000, error_policy=ErrorPolicy.SKIP,
     )
     async def inject_target_time(
         self, session_id: str = "", reply_message_id: str = "", extra_prompt: str = "", **kwargs: Any,
     ) -> dict[str, object]:
-        config = cast(GuardConfig, self.config)
-        if not self._active or not config.plugin.enabled or not session_id or not reply_message_id:
-            return {"action": "continue"}
-        if await self.ctx.config.get("bot.qq_account", "") != config.guard.bot_qq:
+        if not self._enabled() or not session_id or not reply_message_id:
             return {"action": "continue"}
         sent_at = None
         try:
@@ -393,7 +354,7 @@ class QQBotReplyGuardPlugin(MaiBotPlugin):
 
     @HookHandler(
         "maisaka.replyer.before_request",
-        name="qqbot_reply_guard_search_context",
+        name="qqbot_reply_context_search_context",
         description="为原生回复器提供本轮同会话引用原文",
         mode=HookMode.BLOCKING,
         order=HookOrder.LATE,
@@ -419,7 +380,7 @@ class QQBotReplyGuardPlugin(MaiBotPlugin):
 
 
     @HookHandler(
-        "maisaka.planner.after_response", name="qqbot_reply_guard_require_reply",
+        "maisaka.planner.after_response", name="qqbot_reply_context_require_reply",
         description="规划只写了分析时，补一次结果要求调用 reply",
         mode=HookMode.BLOCKING, order=HookOrder.LATE, timeout_ms=1000, error_policy=ErrorPolicy.SKIP,
     )
@@ -428,8 +389,7 @@ class QQBotReplyGuardPlugin(MaiBotPlugin):
     ) -> dict[str, object]:
         """同一会话只提醒一次，直到出现真正的工具调用。"""
         if (
-            not self._active
-            or not cast(GuardConfig, self.config).plugin.enabled
+            not self._enabled()
             or not isinstance(output_items, list)
             or not session_id
         ):
@@ -473,8 +433,3 @@ class QQBotReplyGuardPlugin(MaiBotPlugin):
             "success": True,
             "content": "你刚才只写了分析，没有调用 reply。请立刻调用 reply，把要发给对方的话发出去。不要再只写计划。",
         }
-
-
-def create_plugin() -> MaiBotPlugin:
-    """创建通过公开 Hook 补足聊天上下文的插件。"""
-    return QQBotReplyGuardPlugin()

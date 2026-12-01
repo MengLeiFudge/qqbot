@@ -59,6 +59,7 @@ if __package__:  # 包式加载（Runner 真机：插件目录作为包，不在
     )
     from .bd_cookie import CookieStore, redact_secrets
     from .bd_search import format_hits, on_this_day, search_diaries
+    from .bd_export import DiaryExporter
 else:  # 平铺兜底（脚本直跑 / 旧测试夹具）
     from bd_prompts import (
         ai_tone_hits,
@@ -94,6 +95,7 @@ else:  # 平铺兜底（脚本直跑 / 旧测试夹具）
     )
     from bd_cookie import CookieStore, redact_secrets
     from bd_search import format_hits, on_this_day, search_diaries
+    from bd_export import DiaryExporter
 
 logger = logging.getLogger("plugin.org.orge-8.better-diary")
 
@@ -357,6 +359,12 @@ class SecuritySection(PluginConfigBase):
     _norm_admin_ids = field_validator("admin_ids", mode="before")(_as_str_list)
 
 
+class ExportSection(PluginConfigBase):
+    """个人工作区的 Markdown 副本。"""
+
+    directory: str = Field(default="", description="日记 Markdown 导出绝对路径；留空关闭导出")
+
+
 class BetterDiaryConfig(PluginConfigBase):
     """插件配置总模型。"""
 
@@ -366,6 +374,7 @@ class BetterDiaryConfig(PluginConfigBase):
     qzone: QzoneSection = Field(default_factory=QzoneSection)
     llm: LLMSection = Field(default_factory=LLMSection)
     security: SecuritySection = Field(default_factory=SecuritySection)
+    export: ExportSection = Field(default_factory=ExportSection)
 
 
 # ------------------------------------------------- 插件间 API 的纯工具
@@ -810,6 +819,8 @@ class BetterDiaryPlugin(MaiBotPlugin):
         self._sched_task: asyncio.Task | None = None
         self._catchup_task: asyncio.Task | None = None
         self._resume_task: asyncio.Task | None = None
+        self._export_lock = asyncio.Lock()
+        self._export_task = asyncio.create_task(self._export_diaries(), name="better-diary-export")
         try:
             # 各子步骤分层防御：任一失败都只记日志，绝不让插件注册整体失败
             try:
@@ -866,6 +877,11 @@ class BetterDiaryPlugin(MaiBotPlugin):
         if self._resume_task is not None:
             self._resume_task.cancel()
             self._resume_task = None
+        if self._export_task is not None:
+            await self._export_task
+            self._export_task = None
+        async with self._export_lock:
+            pass
         self._log_info("better-diary 已卸载")
 
     async def on_config_update(self, scope: str, config_data: dict[str, Any], version: str) -> None:
@@ -2803,11 +2819,13 @@ class BetterDiaryPlugin(MaiBotPlugin):
             self.ctx.logger.info("AI 腔检测命中 %d 项: %s", len(_tone), "、".join(_tone))
 
         material_mode = "events" if used_events else "timeline_tail"
-        self._save_diary(
+        saved = self._save_diary(
             date_str, content, stats,
             events=used_events, material_mode=material_mode, meta=meta,
             model_date_line=model_date_line, tone_hits=_tone,
         )
+        if saved:
+            await self._export_diaries()
         # 累积跨天连续性（纯累积 + 保序去重，不再额外调 LLM）
         if used_events or meta:
             try:
@@ -3036,6 +3054,31 @@ class BetterDiaryPlugin(MaiBotPlugin):
         except OSError as exc:
             self._log_warning("留存存档备份失败（不影响本次写入）: %s", exc)
 
+    async def _export_diaries(self) -> None:
+        """同步工作区正文，沿用原导出摘要以保留人工修改。"""
+        directory = self.config.export.directory.strip()
+        if not directory:
+            return
+        destination = Path(directory)
+        data_dir = self.ctx.paths.data_dir
+        if not destination.is_absolute() or not data_dir:
+            self._log_warning("跳过工作区日记导出，需配置绝对路径并由宿主提供数据目录")
+            return
+        source = self._store_path()
+        state_path = Path(data_dir).parent / "mlj.qqbot-diary" / "exports.json"
+        async with self._export_lock:
+            task = asyncio.create_task(asyncio.to_thread(DiaryExporter(source, destination, state_path).sync))
+            try:
+                count, conflicts = await asyncio.shield(task)
+                self._log_info("工作区日记同步完成，写入=%s，保留冲突=%s", count, len(conflicts))
+                if conflicts:
+                    self._log_warning("保留已手工修改或同名的工作区日记：%s", ",".join(conflicts))
+            except asyncio.CancelledError:
+                await asyncio.gather(task, return_exceptions=True)
+                raise
+            except Exception as exc:
+                self._log_warning("工作区日记同步失败，保留现有文件，error_type=%s", type(exc).__name__)
+
     def _save_diary(
         self,
         date_str: str,
@@ -3046,7 +3089,7 @@ class BetterDiaryPlugin(MaiBotPlugin):
         meta: dict[str, Any] | None = None,
         model_date_line: str = "",
         tone_hits: list[str] | None = None,
-    ) -> None:
+    ) -> bool:
         path = self._store_path()
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -3085,6 +3128,8 @@ class BetterDiaryPlugin(MaiBotPlugin):
             tmp.replace(path)  # 原子替换
         except OSError as exc:
             self.ctx.logger.error("日记存档失败: %s", exc)
+            return False
+        return True
 
     # ------------------------------------------------------------ 跨天连续性
 

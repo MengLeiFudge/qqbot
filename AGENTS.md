@@ -28,18 +28,18 @@
 
 ## MaiBot 边界
 
-- 云栖独占 `qqbot_artifact`（8080）与 `qqbot_dsp_index`（8081）等本机端口服务，其余群固定指令由四台共同承接并经 `qqbot_command_router` 按 `@` 与共享认领库独占执行。模型 API 路由维护先读 [模型路由](docs/model-routing.md)。
+- 云栖独占 `qqbot_artifact`（8080）与 `qqbot_dsp_index`（8081）等本机端口服务，其余群固定指令由四台共同承接并经 `qqbot_common` 按 `@` 与共享认领库独占执行。模型 API 路由维护先读 [模型路由](docs/model-routing.md)。
 - 云栖、夜凛、蓝铃、风铃使用独立工作目录。端口映射见 [MaiBot 聊天实例](docs/chat-instances.md)。OneBot 连接标识分别为 `yunqi/yelin/lanling/fengling`。
-- 夜凛、蓝铃、风铃的基础插件为 `napcat_adapter`、`cpa_session`、`qqbot_poke`、`qqbot_knowledge`、`qqbot_identity`、`qqbot_visual`、`qqbot_web_search`、`qqbot_reply_timing`；共同扩展为 `org_orge-8_better-diary`、`qqbot_diary`、`qqbot_workspace`、`qqbot_proactive`、`qqbot_reply_guard`、`qqbot_common`、`qqbot_command_router` 及群固定指令插件。
-- `qqbot_knowledge` 只通过 `127.0.0.1:8081` 使用云栖持有的 DSP 向量检索结果，不在 MaiBot 侧建立额外 DSP 索引；云栖不可用时退回无 DSP 证据的普通聊天。
-- 夜凛和风铃仅启用通用基础/扩展与固定指令插件，禁止云栖独占服务（`qqbot_artifact`、`qqbot_dsp_index`）及蓝铃专属伴侣模块；蓝铃原有伴侣专属模块独立保留，不复制给夜凛或风铃。
+- 四台的基础插件为 `napcat_adapter`、`cpa_session`、`qqbot_poke`、`qqbot_knowledge`、`qqbot_identity`、`qqbot_visual`、`qqbot_web_search`、`qqbot_reply_timing`；共同扩展为 `org_orge-8_better-diary`、`qqbot_workspace`、`qqbot_proactive`、`qqbot_common` 及群固定指令插件。
+- 云栖的 `qqbot_dsp_index` 持有 DSP 向量索引并提供检索服务。四台的 `qqbot_knowledge` 通过 `127.0.0.1:8081` 取回证据并注入 Replyer。云栖不可用时退回无 DSP 证据的普通聊天。
+- 夜凛、蓝铃和风铃的本机配置须禁用 `qqbot_artifact` 与 `qqbot_dsp_index`。蓝铃独立维护伴侣模块，夜凛和风铃只启用通用基础、扩展与固定指令插件。
 - 夜凛、风铃启动前执行 `scripts/frameworks/enforce_chat_only.py`（维护允许插件列表），解析失败或无法确认禁用时停止启动。云栖、蓝铃由 `scripts/frameworks/validate_plugin_config.py` 校验，保留本机插件启用选择。
 - MaiBot 的 QQ 内插件管理入口保持禁用。工作区只向身份核验后的主人私聊开放。首次没有既有私聊时，等待真实主人消息绑定，再由公开重载接口注册 Host 会话限制。
 - 所有框架的首条公开答复等待、后续分段速度及阶段研究遵守 `docs/model-routing.md` 的“回复耗时排查”合同；只在本地聊天插件中实现。
 
 ## 跨框架功能维护
 
-- 现行角色以 [机器人角色与框架归属](docs/bot-roles.md) 为准。从 `plugins/` 修改自研插件，按 [部署清单](deployment/frameworks.json) 同步到实例。云栖持有 8080/8081 本机服务及共享 DSP 向量库，群固定指令由四台通过 `qqbot_command_router` 独占认领执行。各 MaiBot 各自维护个人日记、笔记、主动联系及运行数据，通过 localhost 访问云栖的只读检索服务。
+- 现行角色以 [机器人角色与框架归属](docs/bot-roles.md) 为准。从 `plugins/` 修改自研插件，按 [部署清单](deployment/frameworks.json) 同步到实例。云栖持有 8080/8081 本机服务及共享 DSP 向量库，群固定指令由四台通过 `qqbot_common` 独占认领执行。各 MaiBot 各自维护个人日记、笔记、主动联系及运行数据，通过 localhost 访问云栖的只读检索服务。
 
 ## NapCat 边界
 

@@ -14,7 +14,7 @@ Windows 使用 Python 3.11 或更新版本的 `py` 启动器、PowerShell 5.1 �
 
 已装版本与清单一致时，安装器只同步自研插件。切换版本后按原账号 Target 启动；首次启动或依赖环境需重建时省略 `-SkipInstall`。首次部署需要按示例填写实际配置，并通过框架原生流程确认条款。[MaiBot 示例](../deployment/maibot/config-examples/README.md)
 
-MaiBot 内置插件管理使用其原生 `config.toml`，首次安装写入 `plugin.enabled = false`。准备配置时，已启用插件及内置管理配置须填写对应插件声明的 `plugin.config_version`，例如内置管理的 `1.2.0`。夜凛设为 `autoStart=false`，安装流程只准备其文件。[MaiBot 聊天实例](chat-instances.md)
+MaiBot 内置插件管理使用其原生 `config.toml`，首次安装写入 `plugin.enabled = false`。准备配置时，已启用插件及内置管理配置须填写对应插件声明的 `plugin.config_version`，例如内置管理的 `1.2.0`。四个账号均设为 `autoStart=true`。[MaiBot 聊天实例](chat-instances.md)
 
 ## 修改和同步自研插件
 
@@ -22,7 +22,9 @@ MaiBot 内置插件管理使用其原生 `config.toml`，首次安装写入 `plu
 2. 编译检查后执行 `.\scripts\deploy-plugins.ps1 <Target>`。同步只写清单里的自研插件源码和资源，保留 `config.toml`、已有图床配置、市场插件和运行数据。删除或改名时要显式归档运行目录中的旧文件。
 3. 按框架的重载方式生效，再查看插件加载日志。[插件热重载](chat-instances.md#插件改动与热重载)
 
-Windows 实例的生图、群文件发布、养鲲和落樱之都使用公共插件提供的文件锁。部署这些插件时一并同步 `qqbot_common`。迁移含共享检索的实例时，正文与索引须作为同一份快照接续。[DSP 索引部署](../plugins/maibot/qqbot_dsp_index/README.md)
+Windows 实例的生图、群文件发布和养鲲使用公共插件提供的文件锁。部署这些插件时一并同步 `qqbot_common`。群固定指令的共享认领库由 `qqbot_common` 使用。
+
+部署清单只向云栖分发 `qqbot_artifact`（8080 产物发布）和 `qqbot_dsp_index`（8081 DSP 向量索引及检索服务）。四台都启用 `qqbot_knowledge`，它从 `127.0.0.1:8081` 获取检索证据并注入 Replyer。迁移云栖时，DSP 正文和索引须用同一份快照。[DSP 索引部署](../plugins/maibot/qqbot_dsp_index/README.md)
 
 ## 本机数据
 

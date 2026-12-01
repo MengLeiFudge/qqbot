@@ -14,6 +14,7 @@ import time
 from maibot_sdk import Field, HookHandler, MaiBotPlugin, PluginConfigBase
 from maibot_sdk.types import ErrorPolicy, HookMode, HookOrder
 
+from .reply_context import ReplyContext
 from .reply_split import should_fold, split_reply
 
 MAX_PENDING_REPLIES = 128
@@ -77,7 +78,7 @@ def _is_forward(message: Mapping[str, Any]) -> bool:
     )
 
 
-class QQBotReplyTimingPlugin(MaiBotPlugin):
+class QQBotReplyTimingPlugin(ReplyContext):
     """统一 QQ 回复分段、首条引用和发送等待。"""
 
     config_model: ClassVar[type[PluginConfigBase] | None] = TimingConfig
@@ -97,11 +98,12 @@ class QQBotReplyTimingPlugin(MaiBotPlugin):
     async def on_load(self) -> None:
         """启用回复发送规则，不执行外部请求。"""
         self._active = True
-        self.ctx.logger.info("QQ 回复气泡、合并转发与首条规则已加载，启用=%s", cast(TimingConfig, self.config).plugin.enabled)
+        self.ctx.logger.info("QQ 回复分段、等待、连发与消息时间已加载，启用=%s", cast(TimingConfig, self.config).plugin.enabled)
 
     async def on_unload(self) -> None:
         """停止接纳新修正并释放瞬时状态。"""
         self._active = False
+        self._clear_reply_context()
         self._received.clear()
         self._group_received.clear()
         self._sources.clear()
@@ -118,6 +120,7 @@ class QQBotReplyTimingPlugin(MaiBotPlugin):
     async def on_config_update(self, scope: str, config_data: dict[str, object], version: str) -> None:
         """配置更新后放弃旧轮次，下一条真实消息重新建立时钟。"""
         del scope, config_data, version
+        self._clear_reply_context()
         self._received.clear()
         self._group_received.clear()
         self._sources.clear()

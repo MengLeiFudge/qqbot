@@ -1,16 +1,16 @@
 {
   "manifest_version": 2,
   "id": "mlj.qqbot-reply-timing",
-  "version": "0.1.5",
-  "name": "QQBot 回复发送",
-  "description": "按回复篇幅选择聊天气泡或 QQ 合并转发，处理首条等待、引用和出站路由。",
+  "version": "0.2.0",
+  "name": "QQBot 回复上下文与发送",
+  "description": "收集连发、展开引用并补充原始消息时间，管理回复分段、等待和出站路由。",
   "author": {"name": "MLJ", "url": "https://github.com/MengLeiFudge"},
   "license": "MIT",
   "urls": {"repository": "https://github.com/MengLeiFudge/qqbot"},
   "host_application": {"min_version": "1.2.3", "max_version": "1.2.3"},
   "sdk": {"min_version": "2.8.0", "max_version": "2.99.99"},
-  "dependencies": [],
-  "capabilities": ["config.get", "config.get_plugin", "api.call", "message.get_by_id", "message.count_new", "send.text"],
+  "dependencies": [{"type": "plugin", "id": "mlj.qqbot-identity", "version_spec": ">=0.1.0,<0.2.0"}],
+  "capabilities": ["config.get", "config.get_plugin", "api.call", "message.get_by_id", "message.count_new", "message.get_recent", "chat.get_stream_by_user_id", "send.text"],
   "i18n": {"default_locale": "zh-CN", "supported_locales": ["zh-CN"]},
   "plugin_type": "extension"
 }

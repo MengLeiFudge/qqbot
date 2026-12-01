@@ -11,20 +11,22 @@
 
 NapCat 面板端口为 `6100+n`：云栖 6101、夜凛 6102、蓝铃 6103、风铃 6104，由 `accounts.json` 的 `napcatWebuiPort` 在启动前写入共享 `webui.json`。账号 `3109326090` 已注销，工作树已归档到根 `.codex/trash/`，不再进入账号清单、启动或更新。
 
-夜凛、蓝铃和风铃对齐基础聊天、拍一拍、只读 DSP 检索、身份核验、视频与历史阅读、联网搜索、回复节奏、连发引用、日记、个人工作区、主动联系以及群固定指令（由 `qqbot_command_router` 与 `qqbot_common` 协调独占执行）。夜凛、风铃的通用允许列表在 `scripts/frameworks/enforce_chat_only.py`（禁止云栖独占的 `qqbot_artifact`/`qqbot_dsp_index` 与蓝铃专属插件），云栖、蓝铃沿用本机插件启用选择。
+四台共用聊天与身份核验、拍一拍、视频与历史阅读、联网搜索、个人工作区、主动联系和群固定指令。`qqbot_reply_timing` 统一处理连发、消息时间、引用及回复节奏，`qqbot_common` 负责群聊防撞与固定指令的独占认领。夜凛和风铃的启用范围见 [启动允许列表](../scripts/frameworks/enforce_chat_only.py)，云栖和蓝铃按各自的本机配置启用插件。
 
 云栖接收 QQ 已送达的所有私聊和所在群的消息。本机 `plugins/napcat_adapter/config.toml` 的 `[chat].enable_chat_list_filter` 显式设为 `false`。普通聊天沿用 MaiBot 的接话规则，指令沿用各自的权限检查。
 
-云栖维护固定指令和 `8080` 产物发布、`8081` 共享 DSP 检索。人工表情审核继续使用 `http://127.0.0.1:8799/`，当前由独立的 `.codex/drafts/review_server.py` 提供。云栖的 `qqbot_meme` 与审核网页共用 `data/shared/meme_manager/`。旧 AstrBot 图库路径通过目录联接指向这份图库，审核工具仍使用 AstrBot 的 Python 环境。
+云栖独占 `qqbot_artifact`（8080 产物发布）和 `qqbot_dsp_index`（8081 DSP 向量索引与检索服务）。四台的 `qqbot_knowledge` 请求 `127.0.0.1:8081`，并把返回的证据注入 Replyer。
+
+人工表情审核继续使用 `http://127.0.0.1:8799/`，当前由独立的 `.codex/drafts/review_server.py` 提供。云栖的 `qqbot_meme` 与审核网页共用 `data/shared/meme_manager/`。旧 AstrBot 图库路径通过目录联接指向这份图库，审核工具仍使用 AstrBot 的 Python 环境。
 
 表情包必须由主人逐张批准后才能用于自动发送：新图只落 `inbox/<分类>/` 待批准区，不写索引、不参与选图；审核页 `只看待批准` 里点「批准入库」才进入分类并恢复描述与分数。任何自动收藏不得直接写库。
 
-通用扩展源码集中维护，源目录见 `plugins/maibot/org_orge-8_better-diary`、`qqbot_diary`、`qqbot_workspace`、`qqbot_proactive`、`qqbot_reply_guard`。真实配置不入 Git。部署时分别填写机器人 QQ、身份插件的主人和独立工作区，各账号使用自己的凭据、数据库和插件状态。
+自研插件源码在 `plugins/maibot/`，实例分发范围见 [部署清单](../deployment/frameworks.json)。部署时分别填写机器人 QQ、身份插件的主人和独立工作区。各账号使用自己的凭据、数据库和插件状态，真实配置留在本机。
 蓝铃另有 qqbot_scene：私聊决定回复前注入当前场景，后发生的动作叠加在还没停的事上。
 
 ### 日记与工作区
 
-四个账号均启用 better-diary 和 `qqbot_diary`。better-diary 在本机时间 23:30 从各自与主人的私聊取材，素材达到最低要求时生成日记，将当日成品发到自己的 QQ 空间。公开日记使用专门的写作规则，省略私聊原话、个人身份、亲密和健康隐私。历史补写只存档。`qqbot_diary` 将已生成正文导出到对应的 `data/<Target>/workspace/日记/better-diary/`。配置见[日记示例](../deployment/maibot/config-examples/better-diary.example.toml)。生效后核对两插件加载日志、工作区文件和定时发布结果。
+四个账号均启用 better-diary。它在本机时间 23:30 从各自与主人的私聊取材，素材达到最低要求时生成日记，将当日成品发到自己的 QQ 空间。公开日记使用专门的写作规则，省略私聊原话、个人身份、亲密和健康隐私。历史补写只存档。每次正文写入后立即同步到各自的 `data/<Target>/workspace/日记/better-diary/`，插件启动时也会补同步一次。已有手改文件按原导出摘要保护。 [日记配置示例](../deployment/maibot/config-examples/better-diary.example.toml)
 
 各账号的个人工作区在 `data/<Target>/workspace/`，包含笔记、日程和导出的日记文件。聊天数据库、记忆和插件原始存档可从 `data/<Target>/maibot/` 查看，实际由相应实例保存。详见[本机数据布局](framework-deployment.md#本机数据)。
 
@@ -44,7 +46,7 @@ NapCat 面板端口为 `6100+n`：云栖 6101、夜凛 6102、蓝铃 6103、风�
 .\maibot-yunqi\.venv\Scripts\python.exe .\scripts\frameworks\sync_maibot_chat.py
 ```
 
-加 `--check` 只列出与共用配置有差异的文件。同步沿用各实例的 QQ、端口、凭据和存档位置。云栖的固定业务插件与蓝铃的伴侣场景按各自职责维护。
+加 `--check` 只列出与共用配置有差异的文件。同步沿用各实例的 QQ、端口、凭据和原生存档位置，并按 Target 配置个人工作区日记导出目录。云栖的独占服务与蓝铃的伴侣场景按各自职责维护。
 
 首次部署须由用户阅读并确认本实例 `EULA.md` 与 `PRIVACY.md`，通过框架原生机制保存同意标记；条款更新后重新确认，不复制其他实例的同意标记。后台入口无交互输入，未确认时保持待启动。
 

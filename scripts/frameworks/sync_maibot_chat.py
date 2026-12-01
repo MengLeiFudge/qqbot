@@ -78,6 +78,7 @@ def main() -> int:
     accounts = json.loads((ROOT / "napcat/accounts.json").read_text(encoding="utf-8-sig"))["accounts"]
     pending = {}
     try:
+        bot_account_ids = [account["qq"] for account in accounts if account["framework"]["name"].startswith("maibot-")]
         for account in accounts:
             framework = account["framework"]
             if framework["startScript"] != "scripts/frameworks/start-maibot.ps1":
@@ -89,8 +90,16 @@ def main() -> int:
             pending[bot_path] = plan_update(bot_path, policy["bot"], accounts_qq=bot_qq)
             pending[model_path] = plan_model_update(model_path, policy)
             for name, values in policy["plugins"].items():
-                if name == "qqbot_reply_guard":
-                    values = {**values, "guard": {"bot_qq": bot_qq}}
+                if name == "qqbot_common":
+                    routing = values["routing"]
+                    values = {**values, "routing": {
+                        **routing, "bot_account_ids": bot_account_ids,
+                        "database_path": (ROOT / routing["database_path"]).as_posix(),
+                    }}
+                elif name == "org_orge-8_better-diary":
+                    export = values["export"]
+                    workspace = ROOT / "data" / account["target"] / "workspace"
+                    values = {**values, "export": {**export, "directory": (workspace / export["directory"]).as_posix()}}
                 path = instance / "plugins" / name / "config.toml"
                 pending[path] = plan_update(path, values)
 

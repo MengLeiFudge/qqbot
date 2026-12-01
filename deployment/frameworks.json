@@ -28,16 +28,10 @@
       "napcat_adapter",
       "org_orge-8_better-diary",
       "qqbot_arc",
-      "qqbot_artifact",
-      "qqbot_collab_bridge",
       "qqbot_comic",
-      "qqbot_command_router",
       "qqbot_common",
       "qqbot_desire",
-      "qqbot_diary",
       "qqbot_draw",
-      "qqbot_dsp_index",
-      "qqbot_dynamic_quote",
       "qqbot_factorio",
       "qqbot_group",
       "qqbot_identity",
@@ -45,13 +39,10 @@
       "qqbot_kun",
       "qqbot_lolicon",
       "qqbot_meme",
-      "qqbot_menu",
       "qqbot_poke",
       "qqbot_proactive",
-      "qqbot_reply_guard",
       "qqbot_reply_timing",
       "qqbot_reread",
-      "qqbot_sakura",
       "qqbot_scene",
       "qqbot_shapez",
       "qqbot_usage",
@@ -59,6 +50,9 @@
       "qqbot_web_search",
       "qqbot_workspace"
     ],
+    "yunqi": {
+      "includePlugins": ["qqbot_artifact", "qqbot_dsp_index"]
+    },
     "chatOnly": {
       "excludePlugins": [
         "qqbot_desire",
