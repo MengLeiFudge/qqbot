@@ -10,6 +10,7 @@ from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
+from urllib.request import getproxies
 import asyncio
 import ipaddress
 import json
@@ -317,18 +318,47 @@ class VideoReader:
         for entry in self._source_cache.iterdir():
             if not re.fullmatch(r"[0-9a-f]{64}", entry.name) or entry.is_symlink() or not entry.is_dir():
                 continue
-            files = [path for path in entry.iterdir() if path.is_file() and not path.is_symlink()]
-            modified = entry.stat().st_mtime
-            if now - modified >= CACHE_SECONDS or not any(path.suffix in VIDEO_SUFFIXES for path in files):
-                shutil.rmtree(entry)
-                continue
-            entries.append((modified, entry, sum(path.stat().st_size for path in files)))
+            try:
+                files = [path for path in entry.iterdir() if path.is_file() and not path.is_symlink()]
+                modified = entry.stat().st_mtime
+                if (now - modified >= CACHE_SECONDS or entry / "title.txt" not in files
+                        or not any(path.suffix.lower() in VIDEO_SUFFIXES for path in files)):
+                    self._discard_source_entry(entry)
+                    continue
+                entries.append((modified, entry, sum(path.stat().st_size for path in files)))
+            except FileNotFoundError:
+                continue  # Another worker may already have evicted the entry.
         entries.sort()
         total = sum(size for _, _, size in entries)
         while len(entries) > SOURCE_CACHE_FILES or total > SOURCE_CACHE_BYTES:
             _, oldest, size = entries.pop(0)
-            shutil.rmtree(oldest)
+            self._discard_source_entry(oldest)
             total -= size
+
+    @staticmethod
+    def _discard_source_entry(entry: Path) -> None:
+        try:
+            shutil.rmtree(entry)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logging.getLogger(__name__).debug("Video cache cleanup deferred: %s", type(exc).__name__)
+
+    def _cached_source(self, entry: Path) -> tuple[Path, str, Path | None] | None:
+        if entry.is_symlink() or not entry.is_dir():
+            return None
+        try:
+            files = [path for path in entry.iterdir() if path.is_file() and not path.is_symlink()]
+            video = next((path for path in files if path.suffix.lower() in VIDEO_SUFFIXES), None)
+            title_file = entry / "title.txt"
+            if video is None or title_file not in files:
+                self._discard_source_entry(entry)
+                return None
+            title = title_file.read_text(encoding="utf-8")
+            subtitle = next((path for path in files if path.suffix.lower() == ".srt"), None)
+            return video, title, subtitle
+        except (OSError, UnicodeError):
+            return None
 
     async def analyze(self, source: VideoSource, audio: AudioReader | None = None) -> VideoOverview:
         """Return actual storyboard images, never an intermediate model summary."""
@@ -391,7 +421,9 @@ class VideoReader:
                 raise VideoError("本机视频文件为空")
             return video, source.title or video.name, None
         _validate_url(source.url)
-        if source.direct or not is_bilibili_url(source.url):
+        parsed = urlsplit(source.url)
+        bilibili = is_bilibili_url(source.url)
+        if source.direct:
             video = folder / "video.mp4"
             resolver = PublicResolver()
             try:
@@ -410,7 +442,7 @@ class VideoReader:
                             if response.status >= 400:
                                 raise VideoError(f"视频地址下载失败（HTTP {response.status}），请重新发送有效链接")
                             if response.content_type in {"text/html", "application/xhtml+xml", "application/vnd.apple.mpegurl", "application/dash+xml"}:
-                                raise VideoNotFoundError("链接返回网页或流媒体清单，请提供视频文件直链或 B 站视频地址")
+                                raise VideoNotFoundError("该直链返回网页或流媒体清单。可将公开页面地址传给 watch_video 的 url 参数。")
                             if response.content_length is not None and response.content_length > MAX_BYTES:
                                 raise VideoError("视频超过150 MiB上限，请发送较小的视频")
                             size = 0
@@ -424,33 +456,52 @@ class VideoReader:
             finally:
                 await resolver.close()
             raise VideoError("未取得有效的视频下载响应")
-        parsed = urlsplit(source.url)
-        host = parsed.hostname
-        page_pattern = r"/video/(?:BV[A-Za-z0-9]{10}|av[0-9]+)/?"
-        hosts = {"www.bilibili.com", "bilibili.com", "m.bilibili.com"}
-        if host in {"b23.tv", "bili2233.cn"} and re.fullmatch(r"/[A-Za-z0-9]+/?", parsed.path):
-            resolver = PublicResolver()
+        if bilibili:
+            host = parsed.hostname
+            page_pattern = r"/video/(?:BV[A-Za-z0-9]{10}|av[0-9]+)/?"
+            hosts = {"www.bilibili.com", "bilibili.com", "m.bilibili.com"}
+            if host in {"b23.tv", "bili2233.cn"} and re.fullmatch(r"/[A-Za-z0-9]+/?", parsed.path):
+                resolver = PublicResolver()
+                try:
+                    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(resolver=resolver),
+                                                     timeout=aiohttp.ClientTimeout(total=10)) as session:
+                        async with session.get(source.url, allow_redirects=False) as response:
+                            target = urljoin(source.url, response.headers.get("Location", ""))
+                            _validate_url(target)
+                            if response.status not in {301, 302, 303, 307, 308}:
+                                raise VideoNotFoundError("B 站短链没有返回视频跳转地址")
+                            parsed = urlsplit(target)
+                finally:
+                    await resolver.close()
+            if parsed.hostname not in hosts or not re.fullmatch(page_pattern, parsed.path):
+                raise VideoNotFoundError("请提供 B 站视频播放页、短链或 BV 号")
+            # 下载器只接收规范化的 B 站视频页和分 P 编号。
+            page = re.search(r"(?:^|&)p=([0-9]{1,5})(?:&|$)", parsed.query)
+            url = f"https://www.bilibili.com{parsed.path}" + (f"?p={page[1]}" if page else "")
+            site_options = ["--proxy", "", "--use-extractors", "BiliBili"]
+        else:
+            host = parsed.hostname or ""
             try:
-                async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(resolver=resolver),
-                                                 timeout=aiohttp.ClientTimeout(total=10)) as session:
-                    async with session.get(source.url, allow_redirects=False) as response:
-                        target = urljoin(source.url, response.headers.get("Location", ""))
-                        _validate_url(target)
-                        if response.status not in {301, 302, 303, 307, 308}:
-                            raise VideoNotFoundError("B 站短链没有返回视频跳转地址")
-                        parsed = urlsplit(target)
-            finally:
-                await resolver.close()
-        if parsed.hostname not in hosts or not re.fullmatch(page_pattern, parsed.path):
-            raise VideoNotFoundError("请提供 B 站视频播放页、短链或 BV 号")
-        # 下载器只接收规范化的 B 站视频页和分 P 编号。
-        page = re.search(r"(?:^|&)p=([0-9]{1,5})(?:&|$)", parsed.query)
-        url = f"https://www.bilibili.com{parsed.path}" + (f"?p={page[1]}" if page else "")
+                ipaddress.ip_address(host)
+            except ValueError:
+                resolver = PublicResolver()
+                try:
+                    async with asyncio.timeout(10):
+                        await resolver.resolve(host, parsed.port or (443 if parsed.scheme == "https" else 80), socket.AF_UNSPEC)
+                finally:
+                    await resolver.close()
+            proxies = getproxies()
+            url = source.url
+            site_options = [
+                "--proxy", proxies.get("https") or proxies.get("http") or "",
+                "--extractor-args", "generic:impersonate",
+                "--extractor-args", "twitter:api=syndication",
+            ]
         arguments = [
             sys.executable, "-m", "yt_dlp", "--ignore-config", "--quiet",
             "--no-progress", "--no-simulate", "--encoding", "utf-8", "--no-playlist", "--playlist-items", "1", "--no-cache-dir",
             "--retries", "1", "--fragment-retries", "1",
-            "--socket-timeout", "15", "--max-filesize", "150M", "--proxy", "", "--use-extractors", "BiliBili",
+            "--socket-timeout", "15", "--max-filesize", "150M", *site_options,
             "--impersonate", "Chrome",
             "--match-filter", "!is_live",
             "--ffmpeg-location", str(Path(self._ffmpeg or "").parent),
@@ -492,15 +543,12 @@ class VideoReader:
             download = folder / "source"
             key = sha256((source.cache_id or source.url).encode()).hexdigest()
             entry = self._source_cache / key if source.local_path is None else None
-            video = subtitle = None
-            title = source.title or "用户发送的视频"
-            if entry is not None and entry.is_dir() and not entry.is_symlink():
-                video = next((path for path in entry.iterdir() if path.suffix in VIDEO_SUFFIXES and not path.is_symlink()), None)
-                subtitle = next(entry.glob("*.srt"), None)
-                title = (entry / "title.txt").read_text(encoding="utf-8")
-            if video is None:
+            cached = self._cached_source(entry) if entry is not None else None
+            if cached is None:
                 download.mkdir()
                 video, title, subtitle = await self._download(source, download)
+            else:
+                video, title, subtitle = cached
             raw = await _command([
                 str(self._ffprobe), "-v", "error", "-protocol_whitelist", "file,pipe", "-format_whitelist", VIDEO_FORMATS,
                 "-show_entries", "format=duration:stream=index,codec_type,codec_name,width,height,duration:chapter=start_time,end_time:chapter_tags=title",
@@ -519,11 +567,16 @@ class VideoReader:
             if not 0 < pixels <= 40_000_000:
                 raise VideoError("视频分辨率不可读或过大，请发送较低分辨率的视频")
             if entry is not None and video.parent == download:
-                (download / "title.txt").write_text(title, encoding="utf-8")
-                download.rename(entry)
-                video = entry / video.name
-                subtitle = entry / subtitle.name if subtitle is not None else None
-                self.clean_source_cache()
+                try:
+                    (download / "title.txt").write_text(title, encoding="utf-8")
+                    download.rename(entry)
+                except OSError as exc:
+                    # Another worker may have published this key. Keep using this job's own download.
+                    logging.getLogger(__name__).debug("Video cache publish skipped: %s", type(exc).__name__)
+                else:
+                    video = entry / video.name
+                    subtitle = entry / subtitle.name if subtitle is not None else None
+                    self.clean_source_cache()
             start = source.start_seconds
             overview_mode = source.mode == "overview" or source.mode == "auto" and (
                 source.end_seconds is None and start == 0 and duration > MAX_SECONDS
