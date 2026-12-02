@@ -422,6 +422,15 @@ class ShortReplyTests(IsolatedAsyncioTestCase):
         document = first + '\n\n```text\nfoo bar\n```\n\n' + second
         self.assertEqual(split_reply(document), (document,))
 
+    def test_single_newlines_split_short_chat_without_punctuation(self):
+        self.assertEqual(split_reply('笑死\n这耳机插反了吧'), ('笑死', '这耳机插反了吧'))
+        self.assertEqual(split_reply('笑死\r\n你再看一眼\r\n这耳机插反了吧'), ('笑死', '你再看一眼', '这耳机插反了吧'))
+        self.assertEqual(split_reply('刚插上\n结果就断了\n我换个口试试'), ('刚插上\n结果就断了', '我换个口试试'))
+        four_lines = '没插稳\n线太短\n桌子太远\n我换一根'
+        self.assertEqual(split_reply(four_lines), (four_lines,))
+        self.assertEqual(split_reply('笑死\n\n你再看一眼\n这耳机插反了吧'), ('笑死', '你再看一眼\n这耳机插反了吧'))
+        self.assertEqual(split_reply('- 检查耳机\n- 检查接口'), ('- 检查耳机\n- 检查接口',))
+
     def test_continuations_stay_in_the_same_bubble(self):
         text = '刚认清那几个名字。结果又出新版本了。学元素周期表都没这么累。'
         self.assertEqual(split_reply(text), ('刚认清那几个名字。结果又出新版本了。', '学元素周期表都没这么累。'))

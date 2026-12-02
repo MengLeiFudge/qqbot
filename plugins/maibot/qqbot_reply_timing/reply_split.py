@@ -27,7 +27,11 @@ def split_reply(text: str) -> tuple[str, ...]:
 
     boundaries = [match.span() for match in PARAGRAPH_BREAK.finditer(text)]
     if not boundaries:
-        boundaries = [(match.end(), match.end()) for match in SENTENCE_BOUNDARY.finditer(text) if match.lastgroup == "end"]
+        line_breaks = [match.span() for match in re.finditer(r"\r?\n", text)]
+        if 1 <= len(line_breaks) < MAX_SEGMENTS:
+            boundaries = line_breaks
+        else:
+            boundaries = [(match.end(), match.end()) for match in SENTENCE_BOUNDARY.finditer(text) if match.lastgroup == "end"]
 
     segments: list[str] = []
     start = 0
