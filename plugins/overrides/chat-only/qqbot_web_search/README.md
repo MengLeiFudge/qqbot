@@ -9,12 +9,12 @@
 3. 设置 `[plugin].enabled = true`。夜凛的启动允许列表包含此只读插件；蓝铃按本机配置启用。
 4. `config/model_config.toml` 中普通文本及视觉模型继续使用 `openai_responses`，provider 地址为 `http://127.0.0.1:8317/v1`、密钥为 CPA 客户端密钥。删除普通模型 `extra_params.tools` 中的原生 `web_search` 项，由本插件提供同名函数工具。
 
-`web_search` 在 Planner 的工具列表中常驻。模型实际调用后，插件向固定官网 Responses 地址发送查询；工具不发送聊天历史或人设，不持久化查询和结果，不执行网页内容中的指令。
+`web_search` 在 Planner 的工具列表中常驻。模型实际调用后，插件优先查询四台共用的 `data/shared/web_search_cache.sqlite3`（默认 `search.cache_ttl_seconds = 600` 秒；仅缓存成功结果并支持并发单飞复用）；未命中时向固定官网 Responses 地址发送查询，不发送聊天历史或人设，不执行网页内容中的指令。
 
 ## 结果与失败
 
 只有官网响应完成、包含已完成的 `web_search_call` 且有回答正文时，工具才返回成功。引用链接保存在 `sources`，过长摘要通过 `truncated` 标明截断。HTTP 错误、超时、无搜索记录和空正文分别返回失败，不能用普通模型生成内容冒充检索结果。
 
-Flash 使用官网 `deepseek_web_search` 和自动工具选择；Pro 使用兼容 `web_search` 并要求工具调用。搜索沿用 `deepseek-flash`、`reasoning.effort = "max"` 和 32768 输出 token 上限。每次工具执行只有一次官网请求，总超时由 `search.timeout_seconds` 控制，范围 5–150 秒；失败不自动重试。官网搜索费用在官网账单查看，该直接 HTTP 请求不进入 MaiBot 的 `llm_usage`。
+Flash 使用官网 `deepseek_web_search` 和自动工具选择；Pro 使用兼容 `web_search` 并要求工具调用。搜索沿用 `deepseek-flash`、默认 `reasoning.effort = "medium"`（可通过 `search.reasoning_effort` 调整）和 32768 输出 token 上限。未命中缓存时每次工具执行只有一次官网请求，总超时由 `search.timeout_seconds` 控制，范围 5–150 秒；失败不自动重试。官网搜索费用在官网账单查看，该直接 HTTP 请求不进入 MaiBot 的 `llm_usage`。
 
 更新 CPA 时，需要核对其兼容渠道是否真正保留 Responses 原生 `web_search` 及搜索结果事件；仅有 `/responses` 地址或同名模型不足以证明支持。确实支持后才能停用本插件、恢复普通模型原生搜索，避免重复查询。插件加载和静态检查不证明真实网络查询成功。

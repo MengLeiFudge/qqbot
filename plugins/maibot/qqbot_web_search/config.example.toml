@@ -6,4 +6,6 @@ config_version = "0.1.0"
 # 填写原有 DeepSeek 官网密钥，不是 CPA 客户端密钥。
 api_key = ""
 model = "deepseek-flash"
+reasoning_effort = "medium"
+cache_ttl_seconds = 600
 timeout_seconds = 90
