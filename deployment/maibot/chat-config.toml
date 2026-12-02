@@ -75,6 +75,7 @@ chats = []
 retrieval = {chat_stream = {mode = "blacklist", chats = []}, chat_summary = {mode = "blacklist", chats = []}, episode = {mode = "blacklist", chats = []}}
 
 [bot.a_memorix.integration]
+heuristic_memory_recall_enabled = false
 chat_summary_writeback_message_threshold = 36
 heuristic_memory_recall_min_new_messages = 60
 memory_query_default_limit = 5
@@ -85,15 +86,15 @@ person_profile_injection_max_profiles = 2
 enabled = true
 
 [model.model_task_config]
-replyer = {model_list = ["deepseek-flash"], temperature = 0.8, selection_strategy = "sequential", slow_threshold = 10}
+replyer = {model_list = ["deepseek-flash-reply"], temperature = 0.8, selection_strategy = "sequential", slow_threshold = 10}
 planner = {model_list = ["deepseek-flash"], temperature = 0.5, hard_timeout = 120, max_tokens = 16384, selection_strategy = "sequential", slow_threshold = 10}
 memory = {model_list = ["deepseek-flash"], temperature = 0.3, selection_strategy = "sequential", slow_threshold = 10}
 mid_memory = {model_list = ["deepseek-flash"], temperature = 0.4, selection_strategy = "sequential", slow_threshold = 10}
-utils = {model_list = ["deepseek-flash"], temperature = 0.3, hard_timeout = 120, selection_strategy = "sequential", slow_threshold = 10}
-learner = {model_list = ["deepseek-flash"], hard_timeout = 120, max_tokens = 16384, selection_strategy = "sequential", slow_threshold = 10}
-expression_use = {model_list = ["deepseek-flash"], selection_strategy = "sequential", slow_threshold = 10}
-emoji = {model_list = ["deepseek-flash"], selection_strategy = "sequential", slow_threshold = 10}
-vlm = {model_list = ["deepseek-flash"], selection_strategy = "sequential", slow_threshold = 10}
+utils = {model_list = ["deepseek-flash-reply"], temperature = 0.3, hard_timeout = 120, selection_strategy = "sequential", slow_threshold = 10}
+learner = {model_list = ["deepseek-flash-reply"], hard_timeout = 120, max_tokens = 16384, selection_strategy = "sequential", slow_threshold = 10}
+expression_use = {model_list = ["deepseek-flash-reply"], selection_strategy = "sequential", slow_threshold = 10}
+emoji = {model_list = ["deepseek-flash-reply"], selection_strategy = "sequential", slow_threshold = 10}
+vlm = {model_list = ["deepseek-flash-reply"], selection_strategy = "sequential", slow_threshold = 10}
 embedding = {hard_timeout = 20, selection_strategy = "sequential", slow_threshold = 8}
 
 [model_settings.qqbot-deepseek-flash]
@@ -101,7 +102,12 @@ price_in = 2
 price_out = 8
 cache = true
 cache_price_in = 0.04
-extra_params = {reasoning = {effort = "high"}}
+
+[model_name_settings.deepseek-flash]
+extra_params = {reasoning = {effort = "medium"}}
+
+[model_name_settings.deepseek-flash-reply]
+extra_params = {reasoning = {effort = "low"}}
 
 [model_settings."qwen3.7-text-embedding"]
 price_in = 0.5

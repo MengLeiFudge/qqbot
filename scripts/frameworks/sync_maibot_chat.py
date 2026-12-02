@@ -1,6 +1,7 @@
 """把共用聊天配置写入账号清单中的 MaiBot 实例。"""
 
 from collections.abc import Mapping, MutableMapping
+from copy import deepcopy
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
@@ -48,10 +49,23 @@ def plan_model_update(path: Path, policy: Mapping[str, Any]) -> tuple[bytes, byt
         raise ValueError(f"{path.relative_to(ROOT)} 的 provider 和模型必须使用数组表")
     providers_by_name = {provider["name"]: provider for provider in providers.body}
     model_settings = policy["model_settings"]
+    model_name_settings = policy.get("model_name_settings", {})
     provider_settings = policy["provider_settings"]
+
+    models_by_name = {model["name"]: model for model in models.body}
+    if "deepseek-flash-reply" in model_name_settings and "deepseek-flash-reply" not in models_by_name:
+        base = models_by_name.get("deepseek-flash")
+        if base is None or base["api_provider"] not in providers_by_name:
+            raise ValueError(f"{path.relative_to(ROOT)} 缺少可用的 deepseek-flash，无法补齐回复别名")
+        # 模型条目只引用本机 provider，复制时沿用视觉、串流与其他模型字段。
+        reply = deepcopy(base)
+        reply["name"] = "deepseek-flash-reply"
+        models.append(reply)
+
     for model in models.body:
         identifier = model["model_identifier"]
         merge_config(model, model_settings.get(identifier, {}))
+        merge_config(model, model_name_settings.get(model["name"], {}))
         if identifier in provider_settings:
             merge_config(providers_by_name[model["api_provider"]], provider_settings[identifier])
     return original, bom + config.as_string().encode("utf-8")
