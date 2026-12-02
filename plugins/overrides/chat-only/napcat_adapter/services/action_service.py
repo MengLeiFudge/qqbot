@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional
 
 import asyncio
 
+from ..codecs.outbound.segment_encoder import ensure_at_spacing
+
 try:
     from aiohttp import ClientSession, ClientTimeout
 
@@ -53,6 +55,8 @@ class NapCatActionService:
             RuntimeError: 当动作执行失败或平台返回非成功状态时抛出。
         """
         normalized_params = {str(key): value for key, value in params.items()}
+        if action_name in {"send_group_msg", "send_private_msg"} and isinstance(normalized_params.get("message"), list):
+            normalized_params["message"] = ensure_at_spacing(normalized_params["message"])
         try:
             response = await self._transport.call_action(
                 action_name,

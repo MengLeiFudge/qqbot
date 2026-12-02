@@ -5,6 +5,48 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Mapping
 
 
+def ensure_at_spacing(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """确保每个 OneBot ``at`` 段后紧跟后续内容时存在空格分隔，且对已有空白幂等。
+
+    Args:
+        segments: 待发送的 OneBot 消息段列表。
+
+    Returns:
+        List[Dict[str, Any]]: 规范化后的新消息段列表，不原地修改输入。
+    """
+    normalized: List[Dict[str, Any]] = []
+    pending_space = False
+    for segment in segments:
+        if not isinstance(segment, Mapping):
+            continue
+        seg_type = str(segment.get("type") or "").strip()
+        seg_data = segment.get("data")
+        seg_copy: Dict[str, Any] = dict(segment)
+        if isinstance(seg_data, Mapping):
+            seg_copy["data"] = dict(seg_data)
+
+        if pending_space:
+            if seg_type == "text":
+                text_data = seg_copy.get("data")
+                if not isinstance(text_data, dict):
+                    text_data = {}
+                    seg_copy["data"] = text_data
+                text_value = str(text_data.get("text") or "")
+                if not text_value:
+                    text_data["text"] = " "
+                elif not text_value[0].isspace():
+                    text_data["text"] = f" {text_value}"
+            else:
+                normalized.append({"type": "text", "data": {"text": " "}})
+            pending_space = False
+
+        normalized.append(seg_copy)
+        if seg_type == "at":
+            pending_space = True
+
+    return normalized
+
+
 class NapCatOutboundSegmentEncoder:
     """将 Host 消息段转换为 NapCat 消息段。"""
 
@@ -28,11 +70,19 @@ class NapCatOutboundSegmentEncoder:
             "voiceurl": self._build_voiceurl_segments,
         }
 
-    def convert_segments(self, raw_message: Any) -> List[Dict[str, Any]]:
+    def convert_segments(
+        self,
+        raw_message: Any,
+        *,
+        is_group: bool = False,
+        self_id: str = "",
+    ) -> List[Dict[str, Any]]:
         """将 Host 消息段转换为 OneBot 消息段。
 
         Args:
             raw_message: Host 侧 ``raw_message`` 字段。
+            is_group: 是否为群聊出站消息，群引用时自动补全被引用者 ``at`` 段。
+            self_id: 当前机器人账号 ID，用于在群引用时避免 ``@`` 自己。
 
         Returns:
             List[Dict[str, Any]]: OneBot 消息段列表。
@@ -41,7 +91,7 @@ class NapCatOutboundSegmentEncoder:
             return [{"type": "text", "data": {"text": ""}}]
 
         outbound_segments: List[Dict[str, Any]] = []
-        for item in raw_message:
+        for index, item in enumerate(raw_message):
             if not isinstance(item, Mapping):
                 continue
 
@@ -55,6 +105,12 @@ class NapCatOutboundSegmentEncoder:
             built_segments = segment_builder(item)
             if built_segments:
                 outbound_segments.extend(built_segments)
+                if item_type == "reply" and is_group:
+                    target_sender_id = self._extract_reply_sender_id(item)
+                    if target_sender_id and (not self_id or target_sender_id != self_id):
+                        existing_at_target = self._next_non_blank_at_target(raw_message, index + 1)
+                        if existing_at_target != target_sender_id:
+                            outbound_segments.append({"type": "at", "data": {"qq": target_sender_id}})
                 continue
 
             fallback_text = self._build_empty_segment_fallback(item_type)
@@ -62,7 +118,38 @@ class NapCatOutboundSegmentEncoder:
 
         if not outbound_segments:
             outbound_segments.append({"type": "text", "data": {"text": ""}})
-        return outbound_segments
+        return ensure_at_spacing(outbound_segments)
+
+    @staticmethod
+    def _extract_reply_sender_id(item: Mapping[str, Any]) -> str:
+        """提取 Host ``reply`` 消息段中的被引用消息发送者 QQ。"""
+        item_data = item.get("data")
+        if not isinstance(item_data, Mapping):
+            return ""
+        return str(item_data.get("target_message_sender_id") or "").strip()
+
+    @staticmethod
+    def _next_non_blank_at_target(raw_message: List[Any], start_index: int) -> str:
+        """检查后续首个非空白消息段是否为 ``at`` 并返回其目标 QQ。"""
+        for entry in raw_message[start_index:]:
+            if not isinstance(entry, Mapping):
+                continue
+            entry_type = str(entry.get("type") or "").strip()
+            entry_data = entry.get("data")
+            if entry_type == "text":
+                if not str(entry_data or "").strip():
+                    continue
+                return ""
+            if entry_type == "at":
+                if isinstance(entry_data, Mapping):
+                    return str(entry_data.get("target_user_id") or entry_data.get("qq") or "").strip()
+                return str(entry_data or "").strip()
+            if entry_type == "dict" and isinstance(entry_data, Mapping) and str(entry_data.get("type") or "").strip() == "at":
+                raw_payload = entry_data.get("data", entry_data)
+                if isinstance(raw_payload, Mapping):
+                    return str(raw_payload.get("qq") or raw_payload.get("target_user_id") or "").strip()
+            return ""
+        return ""
 
     @staticmethod
     def _build_empty_segment_fallback(item_type: str) -> str:

@@ -44,12 +44,26 @@ class NapCatOutboundCodec:
             additional_config = {}
 
         raw_message = message.get("raw_message", [])
-        segments = self._segment_encoder.convert_segments(raw_message)
+        target_group_id = str(
+            group_info.get("group_id") or additional_config.get("platform_io_target_group_id") or ""
+        ).strip()
+        user_info = message_info.get("user_info", {})
+        if not isinstance(user_info, Mapping):
+            user_info = {}
+        self_id = str(
+            additional_config.get("self_id")
+            or additional_config.get("platform_io_account_id")
+            or user_info.get("user_id")
+            or ""
+        ).strip()
+        segments = self._segment_encoder.convert_segments(
+            raw_message,
+            is_group=bool(target_group_id),
+            self_id=self_id,
+        )
         is_forward_message = self._contains_forward_segment(raw_message)
 
-        if target_group_id := str(
-            group_info.get("group_id") or additional_config.get("platform_io_target_group_id") or ""
-        ).strip():
+        if target_group_id:
             if is_forward_message:
                 forward_segments = self._build_forward_message_segments(raw_message, additional_config)
                 return "send_group_forward_msg", {"group_id": target_group_id, "message": forward_segments}

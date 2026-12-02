@@ -713,6 +713,8 @@ class QQBotDrawPlugin(MaiBotPlugin):
         segments: list[dict[str, object]] = []
         if message_id:
             segments.append({"type": "reply", "data": {"id": message_id}})
+            if group_id and user_id:
+                segments.append({"type": "at", "data": {"qq": user_id}})
         segments.append({"type": "text", "data": {"text": text}})
         for image_url in ((image_url,) if image_url else ()) + image_urls:
             if image_url.startswith("data:image/"):

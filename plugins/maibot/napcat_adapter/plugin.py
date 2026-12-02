@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Dict, Mapping, Optional, cast
 
+import asyncio
+
 from maibot_sdk import MaiBotPlugin, MessageGateway, PluginConfigBase, Tool
 from maibot_sdk.types import ToolParameterInfo, ToolParamType
 
@@ -252,7 +254,8 @@ class NapCatAdapterPlugin(
 
         runtime_bundle = self._require_runtime_bundle()
         try:
-            action_name, params = runtime_bundle.outbound_codec.build_outbound_action(message, route or {})
+            outbound_message = await self._enrich_outbound_group_reply_senders(message, runtime_bundle)
+            action_name, params = runtime_bundle.outbound_codec.build_outbound_action(outbound_message, route or {})
             response = await runtime_bundle.transport.call_action(action_name, params)
         except Exception as exc:
             return {"success": False, "error": str(exc)}
@@ -293,6 +296,75 @@ class NapCatAdapterPlugin(
                 "adapter_callbacks": adapter_callbacks,
             },
         }
+
+    async def _enrich_outbound_group_reply_senders(
+        self,
+        message: Mapping[str, Any],
+        runtime_bundle: NapCatRuntimeBundle,
+    ) -> Mapping[str, Any]:
+        """群聊出站遇到缺少发送者的 reply 段时，轻量补齐被引用消息发送者。"""
+        message_info = message.get("message_info")
+        if not isinstance(message_info, Mapping):
+            return message
+        group_info = message_info.get("group_info")
+        additional_config = message_info.get("additional_config")
+        target_group_id = ""
+        if isinstance(group_info, Mapping):
+            target_group_id = str(group_info.get("group_id") or "").strip()
+        if not target_group_id and isinstance(additional_config, Mapping):
+            target_group_id = str(additional_config.get("platform_io_target_group_id") or "").strip()
+        if not target_group_id:
+            return message
+
+        raw_message = message.get("raw_message")
+        if not isinstance(raw_message, list) or not raw_message:
+            return message
+
+        pending_targets: list[tuple[int, str, Dict[str, Any]]] = []
+        for index, item in enumerate(raw_message):
+            if not isinstance(item, Mapping) or str(item.get("type") or "").strip() != "reply":
+                continue
+            item_data = item.get("data")
+            if isinstance(item_data, Mapping):
+                if str(item_data.get("target_message_sender_id") or "").strip():
+                    continue
+                target_message_id = str(item_data.get("target_message_id") or "").strip()
+                normalized_data = dict(item_data)
+            else:
+                target_message_id = str(item_data or "").strip()
+                normalized_data = {"target_message_id": target_message_id}
+            if target_message_id:
+                pending_targets.append((index, target_message_id, normalized_data))
+
+        if not pending_targets:
+            return message
+
+        updated_raw_message = list(raw_message)
+        changed = False
+        for index, target_message_id, normalized_data in pending_targets:
+            try:
+                async with asyncio.timeout(2.0):
+                    detail = await runtime_bundle.query_service.get_message_detail(target_message_id)
+            except Exception:
+                continue
+            if not isinstance(detail, Mapping):
+                continue
+            sender = detail.get("sender")
+            sender_id = str(
+                detail.get("user_id")
+                or (sender.get("user_id") if isinstance(sender, Mapping) else "")
+                or ""
+            ).strip()
+            if not sender_id:
+                continue
+            normalized_data["target_message_id"] = target_message_id
+            normalized_data["target_message_sender_id"] = sender_id
+            updated_raw_message[index] = {**dict(raw_message[index]), "data": normalized_data}
+            changed = True
+
+        if not changed:
+            return message
+        return {**message, "raw_message": updated_raw_message}
 
     def _ensure_runtime_components(self) -> None:
         """确保运行时依赖对象已经完成初始化。"""
