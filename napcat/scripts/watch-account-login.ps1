@@ -15,13 +15,41 @@ $ProjectRoot = Split-Path -Parent $ScriptRoot
 $PauseRoot = Join-Path $ProjectRoot "data\login-pause"
 $pausePath = Join-Path $PauseRoot ("{0}.txt" -f $Account)
 
-function Get-AccountProcessIds {
-    $patterns = @(
-        "-Account\s+['"" ]?{0}(?:['"" ]|$)" -f [regex]::Escape($Account),
-        "-q\s+{0}(?:\s|$)" -f [regex]::Escape($Account)
+function Get-ProcessTreeIds {
+    param(
+        [int]$RootProcessId,
+        [object[]]$Processes
     )
-    $ids = [System.Collections.Generic.List[int]]::new()
-    foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='QQ.exe' OR Name='NapCatWinBootMain.exe'" -ErrorAction SilentlyContinue)) {
+
+    $ids = [System.Collections.Generic.HashSet[int]]::new()
+    $queue = [System.Collections.Generic.Queue[int]]::new()
+    $queue.Enqueue($RootProcessId)
+    while ($queue.Count -gt 0) {
+        $currentId = $queue.Dequeue()
+        if (-not $ids.Add($currentId)) {
+            continue
+        }
+        foreach ($child in @($Processes | Where-Object { [int]$_.ParentProcessId -eq $currentId })) {
+            $queue.Enqueue([int]$child.ProcessId)
+        }
+    }
+    return @($ids)
+}
+
+function Get-AccountProcessIds {
+    $escapedAccount = [regex]::Escape($Account)
+    $patterns = @(
+        "-Account\s+['"" ]?{0}(?:['"" ]|$)" -f $escapedAccount,
+        "-q\s+{0}(?:\s|$)" -f $escapedAccount,
+        "NapCatWinBootHook\.dll['""]?\s+{0}(?:\s|$)" -f $escapedAccount
+    )
+    $allProcesses = @(Get-CimInstance Win32_Process -OperationTimeoutSec 5 -ErrorAction SilentlyContinue)
+    $rootIds = [System.Collections.Generic.List[int]]::new()
+    foreach ($process in $allProcesses) {
+        $name = [string]$process.Name
+        if ($name -notin @('powershell.exe', 'QQ.exe', 'NapCatWinBootMain.exe')) {
+            continue
+        }
         $commandLine = [string]$process.CommandLine
         if (-not $commandLine -or [int]$process.ProcessId -eq $PID) {
             continue
@@ -29,10 +57,25 @@ function Get-AccountProcessIds {
         if ($commandLine -match 'watch-account-login\.ps1') {
             continue
         }
+        $matched = $false
         foreach ($pattern in $patterns) {
             if ($commandLine -match $pattern) {
-                [void]$ids.Add([int]$process.ProcessId)
+                $matched = $true
                 break
+            }
+        }
+        if (-not $matched -and $name -eq 'NapCatWinBootMain.exe' -and $commandLine -match ("(?:\s|['""]){0}(?:['""]|\s|$)" -f $escapedAccount)) {
+            $matched = $true
+        }
+        if ($matched) {
+            [void]$rootIds.Add([int]$process.ProcessId)
+        }
+    }
+    $ids = [System.Collections.Generic.HashSet[int]]::new()
+    foreach ($rootId in @($rootIds | Sort-Object -Unique)) {
+        foreach ($treeId in (Get-ProcessTreeIds -RootProcessId $rootId -Processes $allProcesses)) {
+            if ($treeId -ne $PID) {
+                [void]$ids.Add([int]$treeId)
             }
         }
     }

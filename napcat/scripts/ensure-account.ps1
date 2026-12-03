@@ -85,7 +85,8 @@ function Get-AccountProcessIds {
     param([switch]$RootsOnly)
 
     $processes = @(Get-CimInstance Win32_Process -OperationTimeoutSec 5)
-    $accountPattern = "-Account\s+['`"]?$([regex]::Escape($account))['`"]?"
+    $escapedAccount = [regex]::Escape($account)
+    $accountPattern = "-Account\s+['`"]?$escapedAccount['`"]?"
     $roots = @($processes | Where-Object {
         $_.CommandLine -and
         $_.CommandLine -match 'start-(napcat-)?account\.ps1' -and
@@ -94,8 +95,20 @@ function Get-AccountProcessIds {
     if ($RootsOnly) {
         return @($roots | ForEach-Object { [int]$_.ProcessId })
     }
+    $orphanPatternQq = "-q\s+$escapedAccount(?:\s|$)"
+    $orphanPatternBoot = "NapCatWinBootHook\.dll['`"]?\s+$escapedAccount(?:\s|$)"
+    $orphanRoots = @($processes | Where-Object {
+        $_.CommandLine -and
+        $_.CommandLine -notmatch 'watch-account-login\.ps1' -and (
+            ($_.Name -eq 'QQ.exe' -and $_.CommandLine -match $orphanPatternQq) -or
+            ($_.Name -eq 'NapCatWinBootMain.exe' -and (
+                $_.CommandLine -match $orphanPatternBoot -or
+                $_.CommandLine -match "(?:\s|['`"])$escapedAccount(?:['`"]|\s|$)"
+            ))
+        )
+    })
     $ids = [System.Collections.Generic.HashSet[int]]::new()
-    foreach ($root in $roots) {
+    foreach ($root in @($roots) + @($orphanRoots)) {
         foreach ($processId in (Get-ProcessTreeIds -RootProcessId ([int]$root.ProcessId) -Processes $processes)) {
             [void]$ids.Add([int]$processId)
         }
