@@ -5,6 +5,8 @@ config_version = "0.1.0"
 [proactive]
 # 仅启用在这个机器人实例；主人 QQ 从 qqbot_identity 本机配置读取。
 bot_qq = "3600812036"
+# 平时空闲自主活动与分享的 QQ 群号（小窝群，仅在本机填写）；留空时退回主人私聊。
+activity_group_id = ""
 min_idle_seconds = 180.0
 max_idle_seconds = 300.0
 # 实际发出两轮而无人回应后，之后每轮使用 30–60 分钟长间隔。

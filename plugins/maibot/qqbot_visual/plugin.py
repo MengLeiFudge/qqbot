@@ -101,7 +101,7 @@ class QQBotVisualPlugin(MaiBotPlugin):
                 continue
             # 兼容动作入口由 Host 覆盖 stream_id 和 chat_id，模型参数不能伪造会话。
             component["metadata"]["invoke_method"] = "plugin.invoke_action"
-            if component.get("name") in {"bilibili_search", "bilibili_watch", "watch_local_video"}:
+            if component.get("name") in {"bilibili_watch", "watch_local_video"}:
                 component["chat_scope"] = "private"
         return components
 
@@ -148,6 +148,56 @@ class QQBotVisualPlugin(MaiBotPlugin):
             self.ctx.logger.warning("B站工具主人会话核验失败: error_type=%s", type(exc).__name__)
             return "主人私聊身份暂时无法核对，本次B站操作未执行。"
         return "" if session else "B站搜索和视频阅读只在已绑定的主人私聊中使用。"
+
+    async def _intimate_group_session(self, context: Mapping[str, Any]) -> str:
+        """核对当前会话是否属于身份配置中的小窝群。"""
+        config = cast(VisualConfig, self.config)
+        if not config.plugin.enabled:
+            return ""
+        stream_id = str(context.get("stream_id") or context.get("chat_id") or "").strip()
+        if not stream_id:
+            return ""
+        platform = str(context.get("platform") or "").strip()
+        if platform and platform != "qq":
+            return ""
+        bot_qq = await self.ctx.config.get("bot.qq_account", "")
+        if not isinstance(bot_qq, str) or not bot_qq or bot_qq != self._bot_id:
+            return ""
+        identity = await self.ctx.config.get_plugin("mlj.qqbot-identity")
+        plugin_section = identity.get("plugin") if isinstance(identity, Mapping) else None
+        section = identity.get("identity") if isinstance(identity, Mapping) else None
+        raw_groups = section.get("intimate_group_ids") if isinstance(section, Mapping) else None
+        if (not isinstance(plugin_section, Mapping) or plugin_section.get("enabled") is not True
+                or not isinstance(raw_groups, list)):
+            return ""
+        allowed_groups = [str(gid).strip() for gid in raw_groups if isinstance(gid, str) and gid.strip().isdecimal()]
+        if not allowed_groups:
+            return ""
+        group_id = str(context.get("group_id") or "").strip()
+        candidates = [group_id] if group_id else allowed_groups
+        for candidate in candidates:
+            if candidate not in allowed_groups:
+                continue
+            stream = await self.ctx.chat.get_stream_by_group_id(candidate, platform="qq")
+            if (isinstance(stream, Mapping) and stream.get("platform") == "qq"
+                    and str(stream.get("group_id") or "").strip() == candidate
+                    and stream.get("stream_id") == stream_id):
+                return stream_id
+        return ""
+
+    async def _bilibili_search_access_error(self, context: Mapping[str, Any]) -> str:
+        """允许已绑定的主人私聊或小窝群使用 B 站搜索。"""
+        if not cast(VisualConfig, self.config).bilibili.enabled:
+            return "B站能力当前已关闭。"
+        try:
+            async with asyncio.timeout(5):
+                session = await self._owner_private_session(context) or await self._intimate_group_session(context)
+        except TimeoutError:
+            return "会话权限核对超时，本次B站搜索未执行。"
+        except Exception as exc:
+            self.ctx.logger.warning("B站搜索会话核验失败: error_type=%s", type(exc).__name__)
+            return "会话权限暂时无法核对，本次B站搜索未执行。"
+        return "" if session else "B站搜索只在已绑定的主人私聊或小窝群中使用。"
 
     async def _reload_bot_config(self) -> None:
         """通过公开配置读取当前 QQ 身份，不接管原生图片处理。"""
@@ -206,8 +256,11 @@ class QQBotVisualPlugin(MaiBotPlugin):
         text = VIDEO_RULES
         try:
             async with asyncio.timeout(1.2):
-                if await self._owner_private_session({**kwargs, "stream_id": session_id}):
+                ctx = {**kwargs, "stream_id": session_id}
+                if await self._owner_private_session(ctx):
                     text += OWNER_RULES
+                elif await self._intimate_group_session(ctx):
+                    text += "小窝群可用 bilibili_search 搜索B站候选，再用 watch_video 阅读。"
         except Exception as exc:
             self.ctx.logger.debug("视频工具提示身份核验未完成：%s", type(exc).__name__)
         rule = {
@@ -221,7 +274,7 @@ class QQBotVisualPlugin(MaiBotPlugin):
 
     @Tool(
         "bilibili_search", visibility="visible",
-        description="在主人私聊中搜索B站公开视频，返回标题、作者、时长、简介和可继续阅读的URL。只返回候选，不会把搜索摘要当成已观看内容。",
+        description="在主人私聊或小窝群中搜索B站公开视频，返回标题、作者、时长、简介和可继续阅读的URL。只返回候选，不会把搜索摘要当成已观看内容。",
         parameters={
             "query": {"type": "string", "required": True, "maxLength": 80, "description": "搜索关键词，例如滑板入门、某个游戏攻略或感兴趣的主题"},
             "page": {"type": "integer", "minimum": 1, "maximum": 10, "description": "搜索页码，默认1"},
@@ -229,11 +282,11 @@ class QQBotVisualPlugin(MaiBotPlugin):
         }, timeout_ms=60000,
     )
     async def search_bilibili(self, query: object = "", page: object = 1, limit: object = 5, **kwargs: Any) -> dict[str, object]:
-        """执行受主人私聊权限保护的B站公开视频搜索。"""
+        """执行受主人私聊或小窝群权限保护的B站公开视频搜索。"""
         config = cast(VisualConfig, self.config)
         if not config.bilibili.search_enabled:
             return {"success": False, "content": "B站搜索能力当前已关闭。"}
-        access_error = await self._bilibili_access_error(kwargs)
+        access_error = await self._bilibili_search_access_error(kwargs)
         if access_error:
             return {"success": False, "content": access_error}
         if not isinstance(query, str):
