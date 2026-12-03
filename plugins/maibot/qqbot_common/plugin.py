@@ -419,6 +419,25 @@ class QQBotCommonPlugin(MaiBotPlugin):
             if (self_id and self_id in at_targets) or "all" in at_targets or quoted_is_self:
                 self._chat_guard.record_direct_call(session_id, sender_id, now)
 
+        wake_intimate_group = (
+            not clear_trigger
+            and not is_bot_sender
+            and not addressed_other_bot
+            and bool(sender_id)
+            and group_id in self._settings.chat_guard.intimate_group_ids
+        )
+        if wake_intimate_group:
+            self._chat_guard.record_direct_call(session_id, sender_id, now)
+            if not message.get("is_at") or not message.get("is_mentioned"):
+                updated_message = dict(message)
+                updated_message["is_at"] = True
+                updated_message["is_mentioned"] = True
+                return {
+                    "action": "continue",
+                    "modified_kwargs": {**kwargs, "message": updated_message},
+                }
+            return {"action": "continue"}
+
         if not clear_trigger:
             return {"action": "continue"}
 
