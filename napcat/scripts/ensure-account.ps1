@@ -146,6 +146,33 @@ function Test-AccountConnectionReady {
     return $false
 }
 
+function Start-DetachedHiddenCommand {
+    <#
+    .SYNOPSIS
+    通过 WMI Win32_Process.Create 启动完全脱离父会话与 Job Object 的隐藏后台进程。
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$CommandLine,
+        [string]$WorkingDirectory = $ProjectRoot
+    )
+
+    $startupClass = Get-CimClass -ClassName Win32_ProcessStartup -OperationTimeoutSec 5
+    $startup = New-CimInstance -CimClass $startupClass -ClientOnly -Property @{
+        ShowWindow = [uint16]0
+        CreateFlags = [uint32]0x00000010
+    }
+    $createResult = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine = $CommandLine
+        CurrentDirectory = $WorkingDirectory
+        ProcessStartupInformation = $startup
+    } -OperationTimeoutSec 10
+    if ($createResult.ReturnValue -ne 0 -or $createResult.ProcessId -le 0) {
+        throw "Win32_Process.Create failed with return code $($createResult.ReturnValue)."
+    }
+    return [System.Diagnostics.Process]::GetProcessById([int]$createResult.ProcessId)
+}
+
 function Start-LoginWatch {
     <#
     .SYNOPSIS
@@ -165,14 +192,13 @@ function Start-LoginWatch {
         }
     }
     $watchScript = Join-Path $ScriptRoot "watch-account-login.ps1"
-    $arguments = @(
-        "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
-        "-File", ('"{0}"' -f $watchScript),
-        "-Account", $account,
-        "-LogPath", ('"{0}"' -f $WatchLogPath)
-    )
-    Start-Process -FilePath "powershell.exe" -ArgumentList $arguments -WindowStyle Hidden | Out-Null
+    $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+    $cmdLine = '"{0}" -NoProfile -ExecutionPolicy Bypass -File "{1}" -Account {2} -LogPath "{3}"' -f `
+        $psExe, $watchScript, $account, $WatchLogPath
+    $watchProc = Start-DetachedHiddenCommand -CommandLine $cmdLine -WorkingDirectory $ProjectRoot
+    if ($null -ne $watchProc) {
+        $watchProc.Dispose()
+    }
 }
 
 function Stop-AccountProcesses {
@@ -494,13 +520,15 @@ try {
         $command = '"& ''{0}'' -Account ''{1}'' | Tee-Object -FilePath ''{2}''; exit $LASTEXITCODE"' -f `
             $StartScript.Replace("'", "''"), $account, $stdoutLog.Replace("'", "''")
         $start.ArgumentList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $command)
+        $process = Start-Process @start
     }
     else {
-        $start.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
-        $start.RedirectStandardOutput = $stdoutLog
-        $start.RedirectStandardError = $stderrLog
+        $cmdPath = Join-Path $env:SystemRoot "System32\cmd.exe"
+        $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+        $detachedCmd = '"{0}" /d /s /c ""{1}" -NoProfile -ExecutionPolicy Bypass -File "{2}" -Account {3} <NUL >"{4}" 2>"{5}""' -f `
+            $cmdPath, $psExe, $StartScript, $account, $stdoutLog, $stderrLog
+        $process = Start-DetachedHiddenCommand -CommandLine $detachedCmd -WorkingDirectory $ProjectRoot
     }
-    $process = Start-Process @start
     Write-Host "[NapCat] Starting $($item.label) account $account. pid=$($process.Id)"
 
     if (-not (Wait-AccountReady -Processes @($process) -LogPath $stdoutLog)) {

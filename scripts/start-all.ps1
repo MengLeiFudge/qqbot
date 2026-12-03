@@ -6,6 +6,8 @@
     [switch]$SkipInstall,
     [int]$TimeoutSeconds = 240,
     [switch]$AccountWorker,
+    [ValidateSet("all", "napcat", "framework")]
+    [string]$Phase = "all",
     [switch]$NoPauseOnFailure,
     [string]$WindowTitle = ""
 )
@@ -143,7 +145,25 @@ function Wait-OneBotPeer {
 }
 
 function Invoke-AccountStart {
-    param([object]$Account)
+    param(
+        [object]$Account,
+        [ValidateSet("all", "napcat", "framework")]
+        [string]$WorkerPhase = "all"
+    )
+
+    if ($WorkerPhase -eq "napcat") {
+        Write-Host "[qqbot] Ensuring NapCat for $($Account.label) ($($Account.qq))."
+        Invoke-NapCatStart -Account $Account
+        Invoke-NapCatWindowHide -Account $Account
+        return ("{0}({1}) napcat onebot={2}" -f $Account.label, $Account.qq, $Account.oneBotPort)
+    }
+    if ($WorkerPhase -eq "framework") {
+        Write-Host "[qqbot] Starting $($Account.label) ($($Account.qq)) via $($Account.framework.name)."
+        Invoke-FrameworkStart -Account $Account
+        Wait-OneBotPeer -Account $Account -Timeout $TimeoutSeconds
+        Invoke-NapCatWindowHide -Account $Account
+        return ("{0}({1}) framework={2} onebot={3}" -f $Account.label, $Account.qq, $Account.framework.name, $Account.oneBotPort)
+    }
 
     Write-Host "[qqbot] Starting $($Account.label) ($($Account.qq)) via $($Account.framework.name)."
     if ($Account.connectionMode -eq "reverse-client") {
@@ -164,7 +184,12 @@ function Invoke-AccountStart {
 }
 
 function Start-AccountWorker {
-    param([object]$Account)
+    param(
+        [object]$Account,
+        [ValidateSet("all", "napcat", "framework")]
+        [string]$WorkerPhase = "all",
+        [switch]$Hidden
+    )
 
     $title = "QQBot-$($Account.label)-$($Account.qq)"
     $arguments = @(
@@ -174,6 +199,7 @@ function Start-AccountWorker {
         "-Target", [string]$Account.target,
         "-TimeoutSeconds", [string]$TimeoutSeconds,
         "-AccountWorker",
+        "-Phase", $WorkerPhase,
         "-WindowTitle", $title
     )
     if ($ForceRestart) {
@@ -182,22 +208,25 @@ function Start-AccountWorker {
     if ($SkipInstall) {
         $arguments += "-SkipInstall"
     }
-    if ($NoPauseOnFailure) {
+    if ($NoPauseOnFailure -or $Hidden) {
         $arguments += "-NoPauseOnFailure"
     }
 
+    $windowStyle = if ($Hidden) { "Hidden" } else { "Normal" }
     $process = Start-Process `
         -FilePath "powershell.exe" `
         -ArgumentList $arguments `
         -WorkingDirectory $WorkspaceRoot `
-        -WindowStyle Normal `
+        -WindowStyle $windowStyle `
         -PassThru
     # Keep ExitCode available when an already-ready account worker closes immediately.
     [void]$process.Handle
-    Write-Host "[qqbot] Opened $($Account.label) startup window. PID: $($process.Id)."
+    $phaseLabel = if ($WorkerPhase -eq "all") { "startup" } else { $WorkerPhase }
+    Write-Host "[qqbot] Opened $($Account.label) $phaseLabel worker. PID: $($process.Id)."
     return [pscustomobject]@{
         Account = $Account
         Process = $process
+        Phase = $WorkerPhase
     }
 }
 
@@ -280,28 +309,68 @@ try {
             }
         }
 
-        $summary = Invoke-AccountStart -Account $accounts[0]
+        $summary = Invoke-AccountStart -Account $accounts[0] -WorkerPhase $Phase
         Write-Host "[qqbot] READY $summary"
-        Write-Host ("[qqbot] $Target ready in {0:F2}s. Closing this window." -f $timer.Elapsed.TotalSeconds)
+        Write-Host ("[qqbot] $Target ($Phase) ready in {0:F2}s. Closing this window." -f $timer.Elapsed.TotalSeconds)
     }
     else {
         Write-Host "[qqbot] Starting target '$Target'."
-        Write-Host "[qqbot] 正在按顺序打开账号窗口；每个账号登录就绪后才打开下一个。"
         $launchFailures = [System.Collections.Generic.List[string]]::new()
-        foreach ($account in $accounts) {
-            try {
-                $worker = Start-AccountWorker -Account $account
+        $canPipeline = ($accounts.Count -gt 1) -and (@($accounts | Where-Object { $_.connectionMode -ne "forward-server" }).Count -eq 0)
+        if ($canPipeline) {
+            Write-Host "[qqbot] 阶段 1/2：按顺序串行确认各账号 NapCat 登录就绪。"
+            foreach ($account in $accounts) {
+                try {
+                    $worker = Start-AccountWorker -Account $account -WorkerPhase "napcat"
+                }
+                catch {
+                    [void]$launchFailures.Add("$($account.label): $($_.Exception.Message)")
+                    Write-Host "[qqbot] 无法打开 $($account.label) 的 NapCat 登录窗口：$($_.Exception.Message)" -ForegroundColor Red
+                    break
+                }
+                # 串行登录：前一个账号扫码完成、OneBot 就绪后，才处理下一个账号。
+                Wait-AccountWorkers -Workers @($worker)
             }
-            catch {
-                [void]$launchFailures.Add("$($account.label): $($_.Exception.Message)")
-                Write-Host "[qqbot] 无法打开 $($account.label) 的启动窗口：$($_.Exception.Message)" -ForegroundColor Red
-                break
+            if ($launchFailures.Count -gt 0) {
+                throw "Account NapCat startup failed: $($launchFailures -join '; ')."
             }
-            # 串行登录：前一个账号扫码完成、OneBot 就绪后，才打开下一个账号窗口。
-            Wait-AccountWorkers -Workers @($worker)
+
+            Write-Host "[qqbot] 阶段 2/2：并发启动全部 $($accounts.Count) 台 MaiBot 并等待连接就绪。"
+            $frameworkWorkers = [System.Collections.Generic.List[object]]::new()
+            foreach ($account in $accounts) {
+                try {
+                    $worker = Start-AccountWorker -Account $account -WorkerPhase "framework" -Hidden
+                    $frameworkWorkers.Add($worker)
+                }
+                catch {
+                    [void]$launchFailures.Add("$($account.label): $($_.Exception.Message)")
+                    Write-Host "[qqbot] 无法启动 $($account.label) 的框架任务：$($_.Exception.Message)" -ForegroundColor Red
+                }
+            }
+            if ($frameworkWorkers.Count -gt 0) {
+                Wait-AccountWorkers -Workers @($frameworkWorkers)
+            }
+            if ($launchFailures.Count -gt 0) {
+                throw "Account framework startup failed: $($launchFailures -join '; ')."
+            }
         }
-        if ($launchFailures.Count -gt 0) {
-            throw "Account startup window failed to open: $($launchFailures -join '; ')."
+        else {
+            Write-Host "[qqbot] 正在按顺序打开账号窗口；每个账号登录就绪后才打开下一个。"
+            foreach ($account in $accounts) {
+                try {
+                    $worker = Start-AccountWorker -Account $account -WorkerPhase "all"
+                }
+                catch {
+                    [void]$launchFailures.Add("$($account.label): $($_.Exception.Message)")
+                    Write-Host "[qqbot] 无法打开 $($account.label) 的启动窗口：$($_.Exception.Message)" -ForegroundColor Red
+                    break
+                }
+                # 串行登录：前一个账号扫码完成、OneBot 就绪后，才打开下一个账号窗口。
+                Wait-AccountWorkers -Workers @($worker)
+            }
+            if ($launchFailures.Count -gt 0) {
+                throw "Account startup window failed to open: $($launchFailures -join '; ')."
+            }
         }
 
         Write-Host ("[qqbot] Target '$Target' is ready in {0:F2}s." -f $timer.Elapsed.TotalSeconds)
