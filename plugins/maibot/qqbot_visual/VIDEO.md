@@ -7,7 +7,7 @@
 | 公网链接 | 传 `url`。支持 HTTP／HTTPS 视频文件直链、普通公开视频网页（例如 YouTube、X、HTML5 视频页）、HLS／DASH 地址，以及 B 站播放页、短链与 BV 号。yt-dlp 提取网页中的视频和可用字幕，具体取决于站点提供的媒体和访问条件。 |
 | QQ 消息 | 传当前会话的 `message_id`。可读取视频段、带视频后缀的 `[文件]` 或合并转发中的视频。 |
 | QQ 群文件 | 先用 `list_group_video_files(folder_id, query)` 浏览根目录、子目录或筛选文件名，再将 `file_id` 交给 `watch_video`。可传 `busid`，也可用唯一的 `file_name`。两者同时提供时以 `file_id` 为准。群号来自实际会话。 |
-| 主人本机视频 | 在已绑定的主人私聊中指定 Windows 本机绝对路径，由 `watch_local_video` 读取。`bilibili_search` 在主人私聊与小窝群中可用。 |
+| 主人本机视频 | 在已绑定的主人私聊或小窝群中指定 Windows 本机绝对路径，由 `watch_local_video` 读取。`bilibili_search` 同样在主人私聊与小窝群中可用。 |
 
 ## 总览与精读
 

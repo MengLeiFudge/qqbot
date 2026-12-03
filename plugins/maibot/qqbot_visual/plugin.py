@@ -101,7 +101,7 @@ class QQBotVisualPlugin(MaiBotPlugin):
                 continue
             # 兼容动作入口由 Host 覆盖 stream_id 和 chat_id，模型参数不能伪造会话。
             component["metadata"]["invoke_method"] = "plugin.invoke_action"
-            if component.get("name") in {"bilibili_watch", "watch_local_video"}:
+            if component.get("name") == "bilibili_watch":
                 component["chat_scope"] = "private"
         return components
 
@@ -260,7 +260,7 @@ class QQBotVisualPlugin(MaiBotPlugin):
                 if await self._owner_private_session(ctx):
                     text += OWNER_RULES
                 elif await self._intimate_group_session(ctx):
-                    text += "小窝群可用 bilibili_search 搜索B站候选，再用 watch_video 阅读。"
+                    text += "小窝群可用 bilibili_search 搜索B站候选，或用 watch_local_video 读取主人给出的本机视频路径。"
         except Exception as exc:
             self.ctx.logger.debug("视频工具提示身份核验未完成：%s", type(exc).__name__)
         rule = {
@@ -508,7 +508,7 @@ class QQBotVisualPlugin(MaiBotPlugin):
                                       transcribe_audio=transcribe_audio, stream_id=kwargs["stream_id"], platform="qq")
 
     @Tool(
-        "watch_local_video", visibility="visible", description="在已绑定的主人私聊读取主人指定的本机视频。",
+        "watch_local_video", visibility="visible", description="在已绑定的主人私聊或小窝群读取主人指定的本机视频。",
         parameters={"path": {"type": "string", "required": True, "description": "主人指定的本机 Windows 绝对路径"},
                     **TIME_PARAMETERS}, timeout_ms=TOOL_TIMEOUT_MS,
     )
@@ -516,8 +516,8 @@ class QQBotVisualPlugin(MaiBotPlugin):
                                 end_seconds: float | None = None, transcribe_audio: bool = True, **kwargs: Any) -> dict[str, object]:
         try:
             async with asyncio.timeout(5):
-                if not await self._owner_private_session(kwargs):
-                    return {"success": False, "content": "本机视频只在已绑定的主人私聊中读取。"}
+                if not (await self._owner_private_session(kwargs) or await self._intimate_group_session(kwargs)):
+                    return {"success": False, "content": "本机视频只在已绑定的主人私聊或小窝群中读取。"}
             if not isinstance(path, str):
                 raise VideoError("视频路径须为文本")
             local = Path(path.strip().strip('"'))

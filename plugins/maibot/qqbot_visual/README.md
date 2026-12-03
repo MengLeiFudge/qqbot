@@ -7,7 +7,7 @@
 | `watch_video` | 在群聊和私聊中读取公网视频直链、常规公开视频网页、B 站视频、当前会话的 QQ 视频附件和合并转发，也可读取当前群的视频文件。 |
 | `list_group_video_files` | 浏览当前群的根目录或子目录，按名称查找视频。 |
 | `bilibili_search` | 在已绑定的主人私聊或小窝群（`qqbot_identity.intimate_group_ids`）中按关键词搜索 B 站公开视频，返回候选标题、BV号与链接。 |
-| `watch_local_video` | 在已绑定的主人私聊中读取主人指定的本机视频。`bilibili_watch` 保留为同一权限下的兼容入口。 |
+| `watch_local_video` | 在已绑定的主人私聊或小窝群（`qqbot_identity.intimate_group_ids`）中读取主人指定的本机视频。`bilibili_watch` 保留为仅主人私聊的兼容入口。 |
 | `read_chat_history` | 按需翻阅当前会话的原消息与原图。默认每页 30 条，`count` 可取 1–100，用 `next_before_message_id` 继续向前翻页。 |
 
 视频在模型调用工具时读取。画面以原生工具附件交给模型，时间清单、字幕和音频状态随结果返回。长视频默认先取全片时间轴，再根据问题精读片段。[视频研究、配置与处理边界](VIDEO.md)
