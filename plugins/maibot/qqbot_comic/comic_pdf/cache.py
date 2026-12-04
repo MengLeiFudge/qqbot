@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import importlib.metadata
 import json
 from pathlib import Path
 import re
@@ -21,6 +22,13 @@ _WINDOWS_RESERVED_NAMES = {
     *(f"COM{index}" for index in range(1, 10)),
     *(f"LPT{index}" for index in range(1, 10)),
 }
+
+
+def _installed_jmcomic_version() -> str:
+    try:
+        return importlib.metadata.version("jmcomic")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
 
 
 class ComicPdfCache:
@@ -67,7 +75,7 @@ class ComicPdfCache:
         manifest: dict[str, Any] = {
             "schema_version": CACHE_SCHEMA_VERSION,
             "renderer_version": CACHE_RENDERER_VERSION,
-            "jmcomic_version": "2.7.2",
+            "jmcomic_version": _installed_jmcomic_version(),
             "album_id": album_id,
             "author": comic.author,
             "title": comic.title,

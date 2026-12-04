@@ -15,8 +15,8 @@ MaiBot SDK 2.x 原生固定命令插件。完整匹配 `JM<数字>`（大小写�
 
 ## Python 依赖
 
-锁定版本：`jmcomic==2.7.2`、`img2pdf==0.6.1`、`pikepdf==10.11.0`。最小安装命令：
+推荐版本：`jmcomic>=2.7.12`、`img2pdf==0.6.1`、`pikepdf==10.11.0`。最小安装命令：
 
 ```bash
-python -m pip install "jmcomic==2.7.2" "img2pdf==0.6.1" "pikepdf==10.11.0"
+python -m pip install "jmcomic>=2.7.12" "img2pdf==0.6.1" "pikepdf==10.11.0"
 ```
