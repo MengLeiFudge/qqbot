@@ -302,6 +302,8 @@ def build_publish_notice(context: PublishContext, file_message: str = "") -> str
 def _build_verified_file_reference(path: Path, expected_sha256: str) -> str:
     if calculate_sha256(path) != expected_sha256:
         raise ArtifactRequestError("Artifact changed while the publish request was running.")
+    if path.is_absolute() and len(path.drive) == 2 and path.drive.endswith(":"):
+        return str(path)
     windows_path = _wsl_path_to_windows(path)
     if windows_path:
         return windows_path

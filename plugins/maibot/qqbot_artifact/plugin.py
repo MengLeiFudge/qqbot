@@ -11,7 +11,7 @@ from qqbot_common.api_results import require_api_result
 
 from .models import ArtifactRequestError
 from .publisher import ArtifactPublisher, PublisherLimits
-from .validation import normalize_allowed_roots, validate_publish_request
+from .validation import validate_publish_request
 from .shapez_mods import ShapezModPublisher
 
 
@@ -44,7 +44,7 @@ class PublishingSection(PluginConfigBase):
     __ui_label__ = "发布"
     __ui_order__ = 2
 
-    allowed_roots: list[str] = Field(default_factory=lambda: ["/mnt/d/project"], description="允许发布的 Git 工作区根")
+    allowed_roots: list[str] = Field(default_factory=list, description="旧版配置兼容字段，发布时忽略")
     max_artifact_bytes: int = Field(
         default=512 * 1024 * 1024,
         ge=1,
@@ -128,7 +128,6 @@ class QQBotArtifactPlugin(MaiBotPlugin):
         if host not in _LOOPBACK_HOSTS:
             raise ValueError("artifact listener.host 必须是回环地址")
         runtime_root = await self._runtime_root()
-        allowed_roots = normalize_allowed_roots(self.config.publishing.allowed_roots)
         self._publisher = ArtifactPublisher(
             self._call_api,
             runtime_root=runtime_root,
@@ -141,7 +140,6 @@ class QQBotArtifactPlugin(MaiBotPlugin):
         )
         self._mod_publisher = ShapezModPublisher(self._call_mod_api, account_self_id, runtime_root)
         app = web.Application(client_max_size=self.config.listener.request_max_bytes)
-        app["allowed_roots"] = allowed_roots
         app.router.add_get(_HEALTH_PATH, self._health)
         app.router.add_post(_PUBLISH_PATH, self._publish_local)
         app.router.add_post("/admin/api/artifacts/shapez1-mods", self._sync_shapez_mod)
@@ -338,7 +336,12 @@ class QQBotArtifactPlugin(MaiBotPlugin):
         except Exception:
             return web.json_response({"ok": False, "detail": "Invalid JSON payload."}, status=400)
         try:
-            publish_request = await _to_thread_validate(self, payload, request.app["allowed_roots"])
+            publish_request = await asyncio.to_thread(
+                validate_publish_request,
+                payload,
+                max_artifact_bytes=self.config.publishing.max_artifact_bytes,
+                publish_max_age_seconds=self.config.publishing.publish_max_age_seconds,
+            )
             result = await publisher.publish(publish_request)
         except ArtifactRequestError as exc:
             return web.json_response({"ok": False, "detail": exc.detail}, status=exc.status)
@@ -376,22 +379,6 @@ class QQBotArtifactPlugin(MaiBotPlugin):
         if not path:
             raise RuntimeError("QQBot 公共插件没有返回业务数据根")
         return Path(path).resolve()
-
-
-async def _to_thread_validate(
-    plugin: QQBotArtifactPlugin,
-    payload: object,
-    allowed_roots: tuple[Path, ...],
-):
-    import asyncio
-
-    return await asyncio.to_thread(
-        validate_publish_request,
-        payload,
-        allowed_roots=allowed_roots,
-        max_artifact_bytes=plugin.config.publishing.max_artifact_bytes,
-        publish_max_age_seconds=plugin.config.publishing.publish_max_age_seconds,
-    )
 
 
 def _is_loopback_request(request: web.Request) -> bool:

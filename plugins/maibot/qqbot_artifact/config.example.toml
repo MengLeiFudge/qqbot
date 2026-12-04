@@ -10,7 +10,6 @@ owner_self_id = "1443944862"
 request_max_bytes = 1048576
 
 [publishing]
-allowed_roots = ["/mnt/d/project"]
 max_artifact_bytes = 536870912
 max_zip_entries = 10000
 max_uncompressed_bytes = 2147483648
