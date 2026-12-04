@@ -20,3 +20,5 @@ MaiBot SDK 2.x 原生固定命令插件。完整匹配 `JM<数字>`（大小写�
 ```bash
 python -m pip install "jmcomic>=2.7.12" "img2pdf==0.6.1" "pikepdf==10.11.0"
 ```
+
+JM API 的响应解密依赖 `pycryptodome` 提供的 `Crypto.Cipher.AES`。若日志出现 `JM AES dependency unavailable`，在对应 MaiBot 虚拟环境重新安装 `pycryptodome`，然后重启该实例。安装包已经在 uv 缓存中时，可用 `uv --offline pip install --python <实例虚拟环境的Python> --no-deps --reinstall-package pycryptodome pycryptodome`。

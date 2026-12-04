@@ -26,9 +26,9 @@ class JmcomicAdapter:
         normalized_id = str(album_id or "").strip()
         if not normalized_id.isdigit():
             raise ComicDownloadError("JM 作品 ID 必须是纯数字。")
+        module = self._load_module()
         root = Path(task_root).resolve()
         root.mkdir(parents=True, exist_ok=False)
-        module = self._load_module()
         option = self._build_option(module, root)
         try:
             result = await module.download_album_async(normalized_id, option=option)
@@ -67,6 +67,11 @@ class JmcomicAdapter:
                 module = importlib.import_module("jmcomic")
             except ImportError as exc:
                 raise ComicDownloadError("JM 下载组件未安装，请在 MaiBot 运行环境安装 jmcomic>=2.7.12。") from exc
+            try:
+                importlib.import_module("Crypto.Cipher.AES")
+            except (ImportError, OSError) as exc:
+                LOGGER.warning("JM AES dependency unavailable: error_type=%s error=%s", type(exc).__name__, exc)
+                raise ComicDownloadError("JM 下载组件的 AES 依赖不可用，请修复 MaiBot 环境中的 pycryptodome。") from exc
         raw_version = str(getattr(module, "__version__", "")).strip()
         parsed_version = _parse_version_tuple(raw_version)
         if parsed_version is not None and parsed_version < MIN_JMCOMIC_VERSION:
