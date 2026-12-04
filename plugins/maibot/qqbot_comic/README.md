@@ -9,7 +9,7 @@ MaiBot SDK 2.x 原生固定命令插件。完整匹配 `JM<数字>`（大小写�
 - 同一 JMID 共享单个任务；不同 JMID 默认并发 2 个，FIFO 最多排队 50 个。
 - 明文标准 PDF 与 `metadata.json` 持久保存到 `runtime_root/comic_pdf_cache`，默认 10 GiB LRU。
 - 下载图片、构建产物和每次 AES 加密副本只写 SDK `runtime_dir/jmcomic`，结束后清理。
-- 最终仅私聊发送：一次元数据和密码、全部加密 PDF 切片、`JM<id>发送完成`。所有本机 PDF 读取后编码为 OneBot `base64://` 文件段，不引用原消息。
+- 最终仅私聊发送一条作品信息和密码、全部加密 PDF 切片，以及 `JM<id>发送完成`。NapCat 通过本机路径读取加密 PDF 并上传，上传完成后清理副本。
 
 双实例部署时把每个实例的 `routing.expected_workers` 设为实际会同时收到群消息的实例数；当前单实例保持默认 `1`。`config.toml` 是本机配置并被 `.gitignore` 排除，提交模板为 `config.example.toml`。
 

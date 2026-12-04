@@ -4,14 +4,14 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-import asyncio
-import base64
+import logging
 
 from qqbot_common.api_results import require_api_result
 
 from .models import ComicPdfArtifact, ComicPdfError
 
 
+LOGGER = logging.getLogger(__name__)
 ApiCaller = Callable[..., Awaitable[Any]]
 
 
@@ -43,13 +43,12 @@ async def send_private_pdfs_with_password(
         f"密码：{password}"
     )
     await _send(call_api, user_id, [{"type": "text", "data": {"text": summary}}], "发送 JM 元数据")
-    for path in paths:
-        encoded = await asyncio.to_thread(_base64_file, path)
-        await _send(
+    for index, path in enumerate(paths, start=1):
+        await _submit(
             call_api,
-            user_id,
-            [{"type": "file", "data": {"file": encoded, "name": path.name}}],
-            f"发送 JM 文件 {path.name}",
+            "adapter.napcat.file.upload_private_file",
+            {"user_id": str(user_id), "file": str(path), "name": path.name},
+            f"上传 JM PDF 第 {index}/{len(paths)} 份",
         )
     await _send(
         call_api,
@@ -61,11 +60,20 @@ async def send_private_pdfs_with_password(
 
 
 async def _send(call_api: ApiCaller, user_id: int, message: list[dict[str, object]], label: str) -> None:
-    result = await call_api(
+    await _submit(
+        call_api,
         "adapter.napcat.message.send_private_msg",
-        params={"user_id": str(int(user_id)), "message": message},
+        {"user_id": str(user_id), "message": message},
+        label,
     )
-    require_api_result(result, label)
+
+
+async def _submit(call_api: ApiCaller, api_name: str, params: dict[str, object], label: str) -> None:
+    try:
+        require_api_result(await call_api(api_name, params=params), label)
+    except Exception as exc:
+        LOGGER.warning("JM 私聊交付失败，阶段=%s，错误类型=%s", label, type(exc).__name__)
+        raise ComicPdfError(f"{label}失败，请稍后重试。") from exc
 
 
 def _validated_pdf_path(artifact: ComicPdfArtifact) -> Path:
@@ -73,7 +81,3 @@ def _validated_pdf_path(artifact: ComicPdfArtifact) -> Path:
     if not path.is_file() or path.suffix.lower() != ".pdf":
         raise ComicPdfError("待发送 PDF 不存在，任务已终止。")
     return path
-
-
-def _base64_file(path: Path) -> str:
-    return "base64://" + base64.b64encode(path.read_bytes()).decode("ascii")

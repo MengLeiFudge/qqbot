@@ -171,7 +171,7 @@ class QQBotComicPlugin(MaiBotPlugin):
                 raise ComicPdfError("发送前检测到好友关系已失效，请重新添加好友后再试。")
             delivery = await service.create_delivery(entry)
             await send_private_pdfs_with_password(
-                self.ctx.api.call,
+                self._call_delivery_api,
                 int(facts["user_id"]),
                 match.group(1),
                 delivery.artifacts,
@@ -194,6 +194,13 @@ class QQBotComicPlugin(MaiBotPlugin):
                 self._active_requests = max(0, self._active_requests - 1)
         await self.ctx.send.text(response, stream_id)
         return True, response, True
+
+    async def _call_delivery_api(self, api_name: str, **kwargs: Any) -> Any:
+        if api_name == "adapter.napcat.file.upload_private_file":
+            return await self.ctx.call_capability(
+                "api.call", api_name=api_name, args=kwargs, timeout_ms=910_000,
+            )
+        return await self.ctx.api.call(api_name, **kwargs)
 
     async def _claim(self, text: str, facts: dict[str, Any]) -> bool:
         result = await self.ctx.api.call(
