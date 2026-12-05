@@ -1,12 +1,12 @@
 # CPA 会话透传
 
-插件通过 Planner 和 Replyer 的公开 Hook 关联真实会话。发往 CPA 的 `qqbot-deepseek-flash` 请求带有按实例、会话和阶段区分的 `X-Session-ID` 和 `prompt_cache_key`，同一阶段的续轮与重试沿用该键。CPA 将键传给 WorkBuddy2API，用于账号粘性和前缀缓存。请求使用自己的 `User-Agent`，也保留已有 `x-opencode-session`。
+插件通过 Planner 和 Replyer 的公开 Hook 关联真实会话。发往 CPA 的请求带有按实例、会话、阶段和北京时间日期区分的 `X-Session-ID` 和 `prompt_cache_key`，同一天同一阶段的续轮与重试沿用该键。CPA 将键传给 WorkBuddy2API，用于账号粘性和前缀缓存。请求使用自己的 `User-Agent`，也保留已有 `x-opencode-session`。
 
 启用 `config.toml` 的 `plugin.enabled`，把 `config/model_config.toml` 中指向 CPA 的生成 provider 的 `client_type` 改成 `cpa_responses`，然后重启 MaiBot。保留 provider 名称、地址、密钥及生成参数。发给 CPA 的模型标识使用 `qqbot-deepseek-flash`。夜凛启动允许表已包含本传输插件。
 
-插件使用框架现有的 `OpenAIResponsesClient.get_response` 和原生序列化。当前请求的消息、图片、引用和工具输出均照常保留。插件按会话和阶段在内存中补回刚滚出窗口的聊天，每累计 96 条移除一批补回的旧消息。Replyer 同时保留这些消息之间已发送的机器人正文。无重叠的窗口从原生历史重新开始，单窗口限 8 MiB，最多保留 24 个窗口，卸载时清空。独立辅助调用使用本次逻辑请求 ID。
+插件使用框架现有的 `OpenAIResponsesClient.get_response` 和原生序列化。插件按会话和阶段在内存中补回刚滚出窗口的聊天，每累计 96 条移除一批补回的旧消息。Replyer 同时保留这些消息之间已发送的机器人正文。已保留的历史和本轮原生历史在消息 ID、顺序和内容上衔接时才补回。收到历史修订或失去重叠时从本轮原生输入重建。最多保留 24 个窗口，每个窗口限 12 MiB，总计限 96 MiB，卸载时清空。独立辅助调用使用本次逻辑请求 ID。
 
-Planner 将本轮原生的延迟工具提示放在固定规则后。这个提示随已授权工具变化而更新。Replyer 将引用、要求等补充项放在聊天历史后，保留聊天消息原有顺序。
+Planner 将本轮原生的延迟工具提示放在固定规则后，提示随已授权工具变化而更新。Planner 的真实消息附带原始发送时间，尾部 `[消息时间]` 表里的 `=` 表示该行日期和时区见同 ID 的 `sent_at`，相隔秒数、未知时间及无法合并的完整时间照常保留。工具调用、推理和结果沿用本轮原生链路。Replyer 的引用和补充要求放在聊天历史之后。历史后的相邻同角色纯文本补充合并发送，混合媒体沿用原样。
 
 `wire_response.raw_data.qqbot_prefix_diagnostic` 记录同会话及阶段相邻 CPA 请求的相同 Item 数、字节数和首个变化的 Item 类型。统计从原生 Responses 客户端生成的出站输入计算，只保存指标。WorkBuddy 的付费命中率仍从账单取得。
 

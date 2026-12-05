@@ -35,7 +35,7 @@ QQ、B站、GitHub、账单管理、图片托管和 localhost DSP 共享检索�
 - MaiBot 按 `data/MaiBot.db` 的 `llm_usage.request_type` 汇总调用次数、缓存命中/未命中输入和输出 token，分别计算三类费用。输出包含供应商计入的推理 token，不能用聊天正文长度估算。
 - 缓存排查使用 `logs/maisaka_prompt/planner/<会话目录>/*.json` 中 `generation_attempts[].wire_request` 的实际输入和工具定义，比较同会话相邻请求的首个差异。Responses 的命中量取 `wire_response.usage.input_tokens_details.cached_tokens`；请求快照缺少 usage 时保留未知，不以 trace 中的零值替代。
 - 保持固定系统规则和工具定义的内容、顺序稳定。本轮身份表、时间、即时状态和检索证据等动态信息使用公开 Hook 作为独立上下文放在稳定历史之后，并保留原有角色与优先级语义；把这些信息拼入开头的系统提示词，会截断可复用的连续前缀。历史窗口滚动和历史项重排也要单独核对。
-- Planner 按条数从末尾选取历史，Replyer 使用原生运行时历史。共享配置关闭按轮重写旧助手项的 `enable_context_optimization`。`cpa_session` 在 provider 发送前按批次补回刚滚出窗口的旧聊天。原生当前轮的完整输入、图片和历史查询继续可用。离线字节前缀比例用来定位首个差异，付费缓存命中率用供应商实际命中的输入 token 计算。
+- Planner 按条数从末尾选取历史，Replyer 使用原生运行时历史。共享配置关闭按轮重写旧助手项的 `enable_context_optimization`。`cpa_session` 通过当前窗口中重叠的原始消息 ID 与内容校验窗口，按批次补回刚滚出的旧聊天。收到历史修订或失去重叠时，以本轮原生输入重新建立窗口。离线字节前缀比例用来定位首个差异，付费缓存命中率用供应商实际命中的输入 token 计算。
 - 共享策略已停用表达方式学习、行为与场景学习、黑话使用与学习、中期自动归纳、记忆片段生成、聊天摘要写回和人物事实写回。现有记忆查询与近期原消息读取照常可用。
 - MaiBot 的成功调用统计不等于供应商最终账单。检查 `logs/maisaka_prompt/llm_error/` 中失败和重试的各次尝试；已有返回 usage 的截断结果可能消耗完整输出额度。核对请求与尝试标识后补算未落库用量，缺少 usage 的超时不能估作零，也不能据此声称已完全对账。
 - 调整后只用获准的验证或自然产生的新请求评估命中率，记录样本数和统计时段，同时确认所需状态仍在有效输入中。跨时段聊天内容和上下文长度不同，不能把命中率变化直接换算成固定节省比例。
@@ -69,8 +69,10 @@ QQ、B站、GitHub、账单管理、图片托管和 localhost DSP 共享检索�
 
 QQBot 普通生成使用 `qqbot-deepseek-flash`，由 CPA `127.0.0.1:8317` 路由到本机 WorkBuddy2API `127.0.0.1:7863` 的 `cn:deepseek-v4.1-flash`。Pi 子代理默认使用共用别名 `deepseek-flash`。OpenCode Go 已停用。官网联网搜索、嵌入与重排序仍按上文路由。
 
-CPA 的 `routing.session-affinity` 为开启状态。WorkBuddy 兼容渠道设置 `support-prompt-cache-key: true`，使显式 `prompt_cache_key` 经过 Responses 到 Chat Completions 的转换后仍能到达 WorkBuddy2API。`cpa_session` 按 bot、会话和 Planner / Replyer 阶段设置稳定的键。Pi 子代理向 CPA 发送父会话粘性头，向 WorkBuddy 使用各自的缓存键，续接时复用该键。WorkBuddy2API 从请求体读取会话键，账号绑定有效期为 6 小时。账号不可用或并发容量不足时仍可换号。
+CPA 的 `routing.session-affinity` 已开启。WorkBuddy 兼容渠道设置 `support-prompt-cache-key: true`，使显式 `prompt_cache_key` 经过 Responses 到 Chat Completions 的转换后仍能到达 WorkBuddy2API。`cpa_session` 按机器人、会话、Planner 或 Replyer 阶段及北京时间日期生成绑定键。每天零点后的首个请求会按新键绑定。Pi 子代理向 CPA 发送父会话粘性头，向 WorkBuddy 使用各自的缓存键，续接时复用该键。
 
-核对粘性时，在同一模型、会话及阶段内比较相邻请求的实际账号和间隔。用缓存输入 token 除以总输入 token，并将超出粘性有效期和并发回退的请求单独核对。[CPA 会话插件](../plugins/maibot/cpa_session/README.md)
+WorkBuddy2API 的 `session_sticky.ttl` 设为 48 小时，用于回收闲置绑定。一天内沿用已绑定账号，账号限流、额度不足或暂不可用时回退到可用账号。当前绑定存在网关内存中，WorkBuddy2API 重启后重新建立绑定。
+
+核对粘性时，在同一模型、会话及阶段内比较相邻请求的实际账号和间隔。用缓存输入 token 除以总输入 token，并单独核对跨午夜、网关重启及账号不可用的请求。[CPA 会话插件](../plugins/maibot/cpa_session/README.md)
 
 维护 CPA 请求头时，写入配置后必须核对晚于改动时间的 `config successfully reloaded` 日志或新进程启动记录。没有热加载记录且实际出站仍使用旧请求头时，以现有可执行文件和配置单次重启 CPA，核对新 PID、`8317` 监听和启动日志；保留同名模型兜底与既有凭据。配置生效后，实际模型调用仍按授权边界验收。

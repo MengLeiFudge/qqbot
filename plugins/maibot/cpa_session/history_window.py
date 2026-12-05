@@ -1,20 +1,32 @@
-"""按批次补回刚滑出原生窗口的同会话聊天历史。"""
+"""把同一会话向模型发送过的聊天历史按批次保留。"""
 
 from collections import OrderedDict
+from dataclasses import dataclass
 import re
 from typing import Any
 
 
 BATCH_MESSAGES = 96
 MAX_WINDOWS = 24
-MAX_WINDOW_BYTES = 8 * 1024 * 1024
+MAX_WINDOW_BYTES = 12 * 1024 * 1024
+MAX_TOTAL_BYTES = 96 * 1024 * 1024
 MESSAGE_ID = re.compile(r'^<message msg_id="([^"<>]+)"(?: |>)')
 DEFERRED_TOOLS_REMINDER = "<system-reminder>\n以下工具当前未直接暴露给你，但可以通过 tool_search 工具发现并在后续轮次中使用：\n"
 TOOL_ITEMS = {"ReasoningItem", "FunctionCallItem", "FunctionCallOutputItem"}
+HISTORY_ITEM_TYPES = TOOL_ITEMS | {"AssistantMessageItem"}
+TEXT_ROLES = {"UserMessageItem", "SystemMessageItem"}
 
 Item = dict[str, Any]
 Entry = tuple[str | None, Item]
 WindowKey = tuple[str, bool]
+
+
+@dataclass(slots=True)
+class Window:
+    rules: tuple[list[dict[str, Any]], ...]
+    history: list[Entry]
+    transition: str
+    size_bytes: int
 
 
 def message_id(item: Item) -> str | None:
@@ -23,18 +35,27 @@ def message_id(item: Item) -> str | None:
     parts = item.get("parts") or ()
     text = parts[0].get("text", "") if parts else ""
     match = MESSAGE_ID.match(text)
-    return match[1] if match else None
+    if not match or match[1].startswith("tool_result:"):
+        return None
+    return match[1]
 
 
-def order_request(items: list[Item], *, replyer: bool, static_rules: tuple[str, ...]) -> list[Item]:
-    """保留真实消息的相对顺序，分开会话规则与本轮补充资料。"""
+def _header_end(items: list[Item], static_rules: tuple[str, ...]) -> int:
     if not items or items[0].get("item_type") != "SystemMessageItem":
-        return items
+        return 0
     first = 1
     while first < len(items) and items[first].get("item_type") == "SystemMessageItem":
         if (items[first].get("meta") or {}).get("item_id") not in static_rules:
             break
         first += 1
+    return first
+
+
+def order_request(items: list[Item], *, replyer: bool, static_rules: tuple[str, ...]) -> list[Item]:
+    """固定规则在历史之前，Replyer 的本轮参考放在真实聊天之后。"""
+    first = _header_end(items, static_rules)
+    if not first:
+        return items
     body = items[first:]
     if replyer:
         if any(item.get("item_type") in TOOL_ITEMS for item in body):
@@ -52,83 +73,138 @@ def order_request(items: list[Item], *, replyer: bool, static_rules: tuple[str, 
             continue
         text = parts[0].get("text", "")
         if text.startswith(DEFERRED_TOOLS_REMINDER) and text.endswith("\n</system-reminder>"):
-            # 使用本轮原生的工具可见性清单，避免在启停工具后发送旧清单。
+            # 使用本轮原生清单，工具启停或授权变化立即生效。
             return [*items[:first], item, *body[:index], *body[index + 1:]]
     return items
 
 
+def compact_tail(items: list[Item]) -> list[Item]:
+    """合并历史后相邻且同角色的纯文本补充，不重排工具结果或混合媒体。"""
+    tail_start = 0
+    for index, item in enumerate(items):
+        if message_id(item) or item.get("item_type") in HISTORY_ITEM_TYPES:
+            tail_start = index + 1
+    if not tail_start or len(items) - tail_start < 2:
+        return items
+    result = items[:tail_start]
+    pending: list[Item] = []
+
+    def flush() -> None:
+        if len(pending) > 1:
+            text = "\n\n".join(part["text"] for item in pending for part in item["parts"])
+            result.append({**pending[0], "parts": [{"type": "text", "text": text}]})
+        else:
+            result.extend(pending)
+        pending.clear()
+
+    for item in items[tail_start:]:
+        parts = item.get("parts") or ()
+        role = item.get("item_type")
+        if role not in TEXT_ROLES or not parts or any(part.get("type") != "text" for part in parts):
+            flush()
+            result.append(item)
+            continue
+        if pending and pending[-1].get("item_type") != role:
+            flush()
+        pending.append(item)
+    flush()
+    return result
+
+
 def _item_bytes(item: Item) -> int:
-    return sum(
-        len(value.encode("utf-8")) if isinstance(value, str) else 0
-        for part in item.get("parts", ())
-        for value in part.values()
+    total = 0
+    for part in item.get("parts", ()):
+        for value in part.values():
+            if isinstance(value, str):
+                total += len(value) if value.isascii() else len(value.encode("utf-8"))
+            elif isinstance(value, dict) and value.get("type") == "omitted_binary":
+                # 归档回放仍按实际媒体长度执行同样的内存边界。
+                total += value.get("size_bytes", 0)
+    return total
+
+
+def _same_entry(left: Entry, right: Entry) -> bool:
+    a, b = left[1], right[1]
+    return (
+        left[0] == right[0]
+        and a.get("item_type") == b.get("item_type")
+        and a.get("parts") == b.get("parts")
+        and a.get("phase") == b.get("phase")
     )
-
-
-def _same_assistant_text(left: Entry, right: Entry) -> bool:
-    return left[0] is None and right[0] is None and left[1].get("parts") == right[1].get("parts")
 
 
 class HistoryWindows:
     def __init__(self) -> None:
-        self._windows: OrderedDict[WindowKey, list[Entry]] = OrderedDict()
+        self._windows: OrderedDict[WindowKey, Window] = OrderedDict()
 
-    def retain(self, key: WindowKey, items: list[Item]) -> list[Item]:
-        """保留当前请求原顺序，按历史 ID 对齐后补入该批次缺失的更早聊天。"""
+    def retain(self, key: WindowKey, items: list[Item], *, static_rules: tuple[str, ...] = ()) -> list[Item]:
+        """窗口起点只按批次移动。前缀遇到修订或失去交集时从本轮原生输入重新开始。"""
         replyer = key[1]
-        previous = self._windows.pop(key, [])
+        previous = self._windows.pop(key, None)
         chat = [(index, mid, item) for index, item in enumerate(items) if (mid := message_id(item))]
         if not chat:
             return items
 
         first, anchor, _ = chat[0]
-        chat_ids = {mid for _, mid, _ in chat}
-        entries: list[Entry]
-        current_anchor = 0
         if replyer:
-            # Replyer 的原生 Assistant 项是已送出的正文，保留与相邻发言的顺序。
             while first and items[first - 1].get("item_type") == "AssistantMessageItem":
                 first -= 1
-            entries = []
-            for item in items[first:]:
-                mid = message_id(item)
-                if mid == anchor:
-                    current_anchor = len(entries)
-                if mid or item.get("item_type") == "AssistantMessageItem":
-                    entries.append((mid, item))
+            current = [
+                (mid, item) for item in items[first:]
+                if (mid := message_id(item)) or item.get("item_type") == "AssistantMessageItem"
+            ]
         else:
-            entries = [(mid, item) for _, mid, item in chat]
-
-        older: list[Entry] = []
-        overlap = next((index for index, (mid, _) in enumerate(previous) if mid == anchor), None)
-        if overlap is not None:
-            for entry in reversed(entries[:current_anchor]):
-                if not overlap or not _same_assistant_text(entry, previous[overlap - 1]):
-                    overlap = 0
-                    break
-                overlap -= 1
-            older = [(mid, item) for mid, item in previous[:overlap] if mid not in chat_ids]
-            batch = sum(mid is not None for mid, _ in older) // BATCH_MESSAGES
-            if batch:
-                remaining = batch * BATCH_MESSAGES
-                for index, (mid, _) in enumerate(older):
-                    remaining -= mid is not None
-                    if remaining == 0:
-                        older = older[index + 1:]
-                        break
-
-        # 大图轮次仍完整发送原生输入，放弃额外保留的历史批次。
-        current_bytes = sum(_item_bytes(item) for _, item in entries)
+            current = [(mid, item) for _, mid, item in chat]
+        current_anchor = next(i for i, (mid, _) in enumerate(current) if mid == anchor)
+        rules = tuple(item.get("parts", []) for item in items[:_header_end(items, static_rules)])
+        current_bytes = sum(_item_bytes(item) for _, item in current)
         if current_bytes > MAX_WINDOW_BYTES:
             return items
-        if sum(_item_bytes(item) for _, item in older) > MAX_WINDOW_BYTES - current_bytes:
-            older = []
-        self._windows[key] = older + entries
-        if len(self._windows) > MAX_WINDOWS:
-            self._windows.popitem(last=False)
+
+        transition = "initial"
+        older: list[Entry] = []
+        if previous is not None:
+            transition = "rules_changed"
+            if previous.rules == rules:
+                older, transition = self._retained_prefix(previous.history, current, anchor, current_anchor)
+        older_bytes = sum(_item_bytes(item) for _, item in older)
+        if older_bytes + current_bytes > MAX_WINDOW_BYTES:
+            older, older_bytes, transition = [], 0, "byte_limit"
+        self._windows[key] = Window(rules, older + current, transition, older_bytes + current_bytes)
+        total_bytes = sum(window.size_bytes for window in self._windows.values())
+        while len(self._windows) > MAX_WINDOWS or total_bytes > MAX_TOTAL_BYTES:
+            _, expired = self._windows.popitem(last=False)
+            total_bytes -= expired.size_bytes
         if older:
             return [*items[:first], *(item for _, item in older), *items[first:]]
         return items
+
+    @staticmethod
+    def _retained_prefix(
+        previous: list[Entry], current: list[Entry], anchor: str, current_anchor: int,
+    ) -> tuple[list[Entry], str]:
+        overlap = next((i for i, (mid, _) in enumerate(previous) if mid == anchor), None)
+        if overlap is None:
+            return [], "no_overlap"
+        start = overlap - current_anchor
+        if start < 0 or len(previous) - start > len(current):
+            return [], "history_changed"
+        if not all(_same_entry(a, b) for a, b in zip(previous[start:], current)):
+            return [], "history_changed"
+
+        batches = sum(mid is not None for mid, _ in previous[:start]) // BATCH_MESSAGES
+        if not batches:
+            return previous[:start], "append"
+        remaining = batches * BATCH_MESSAGES
+        for index, (mid, _) in enumerate(previous[:start]):
+            remaining -= mid is not None
+            if remaining == 0:
+                return previous[index + 1:start], "batch"
+        return [], "history_changed"
+
+    def transition(self, key: WindowKey) -> str:
+        window = self._windows.get(key)
+        return window.transition if window is not None else "native_only"
 
     def clear(self) -> None:
         self._windows.clear()

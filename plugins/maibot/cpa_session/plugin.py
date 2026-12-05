@@ -5,7 +5,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, ClassVar, cast
 from urllib.parse import quote
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from uuid import uuid4
 
 import asyncio
 import sqlite3
@@ -26,9 +26,11 @@ from src.llm_models.request_snapshot import (
     serialize_context_items_snapshot,
 )
 
-from .history_window import HistoryWindows, order_request
+from .history_window import HistoryWindows, compact_tail, order_request
 from .interruption import ReplyInterruption, ReplyTurn
 from .prefix_trace import PrefixTrace
+from .route_key import daily_cache_key
+from .time_context import place_source_times
 from .vision_cache import VisionCache, vision_cache_key
 
 FOLLOWUP_WINDOW_SECONDS = 0.4
@@ -250,9 +252,14 @@ class CPASessionPlugin(MaiBotPlugin):
                 None,
             )
         session_id, replyer = session if session is not None else (request.get("logical_turn_id") or uuid4().hex, False)
+        transition = ""
         if session is not None:
-            snapshot = self._history_windows.retain(session, _static_rules_first(snapshot))
-            snapshot = order_request(snapshot, replyer=replyer, static_rules=STATIC_RULE_ORDER)
+            snapshot = _static_rules_first(snapshot)
+            if not replyer:
+                snapshot = place_source_times(snapshot)
+            snapshot = self._history_windows.retain(session, snapshot, static_rules=STATIC_RULE_ORDER)
+            transition = self._history_windows.transition(session)
+            snapshot = compact_tail(order_request(snapshot, replyer=replyer, static_rules=STATIC_RULE_ORDER))
         items = deserialize_context_items_snapshot(snapshot)
 
         cache = self._vision_cache
@@ -260,11 +267,11 @@ class CPASessionPlugin(MaiBotPlugin):
             key = await asyncio.to_thread(vision_cache_key, request, items)
             if key is not None:
                 return await cache.generate(key, session_id, lambda: self._generate_native(request, items, session_id, replyer))
-        return await self._generate_native(request, items, session_id, replyer, track_prefix=session is not None)
+        return await self._generate_native(request, items, session_id, replyer, history_transition=transition)
 
     async def _generate_native(
         self, request: dict[str, Any], items: list[ContextItem], session_id: str, replyer: bool,
-        *, track_prefix: bool = False,
+        *, history_transition: str = "",
     ) -> dict[str, Any]:
         # RPC 快照不携带 replay。相同 Item 未经 Hook 改写时复用本插件的原生回放项。
         for index, item in enumerate(items):
@@ -284,7 +291,7 @@ class CPASessionPlugin(MaiBotPlugin):
             if key.lower() not in {"x-client-request-id", "x-opencode-session", "x-session-id", "user-agent"}
         }
         stage = "replyer" if replyer else "planner"
-        cache_key = uuid5(NAMESPACE_URL, f"qqbot:{self._instance_name}:{stage}:{session_id}").hex
+        cache_key = daily_cache_key(self._instance_name, stage, session_id)
         headers.update({
             "x-opencode-session": quote(session_id, safe=":"),
             "X-Session-ID": cache_key,
@@ -329,9 +336,10 @@ class CPASessionPlugin(MaiBotPlugin):
             while len(self._replay) > self.CACHE_LIMIT:
                 self._replay.popitem(last=False)
             raw_data = response.provider_response
-            if track_prefix and isinstance(raw_data, dict):
+            if history_transition and isinstance(raw_data, dict):
                 prefix = self._prefix_trace.compare(cache_key, response.request_wire_payload)
                 if prefix is not None:
+                    prefix["history_transition"] = history_transition
                     raw_data = {**raw_data, "qqbot_prefix_diagnostic": prefix}
             return {
                 "item_schema_version": 1,
