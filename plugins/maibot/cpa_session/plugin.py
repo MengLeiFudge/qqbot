@@ -26,8 +26,9 @@ from src.llm_models.request_snapshot import (
     serialize_context_items_snapshot,
 )
 
-from .history_window import HistoryWindows
+from .history_window import HistoryWindows, order_request
 from .interruption import ReplyInterruption, ReplyTurn
+from .prefix_trace import PrefixTrace
 from .vision_cache import VisionCache, vision_cache_key
 
 FOLLOWUP_WINDOW_SECONDS = 0.4
@@ -83,6 +84,7 @@ class CPASessionPlugin(MaiBotPlugin):
         self._sessions: OrderedDict[str, tuple[str, bool]] = OrderedDict()
         self._replay: OrderedDict[str, ContextItem] = OrderedDict()
         self._history_windows = HistoryWindows()
+        self._prefix_trace = PrefixTrace(limit=24)
         self._instance_name = Path(__file__).resolve().parents[2].name
         self._interruption = ReplyInterruption()
         self._vision_cache: VisionCache | None = None
@@ -250,6 +252,7 @@ class CPASessionPlugin(MaiBotPlugin):
         session_id, replyer = session if session is not None else (request.get("logical_turn_id") or uuid4().hex, False)
         if session is not None:
             snapshot = self._history_windows.retain(session, _static_rules_first(snapshot))
+            snapshot = order_request(snapshot, replyer=replyer, static_rules=STATIC_RULE_ORDER)
         items = deserialize_context_items_snapshot(snapshot)
 
         cache = self._vision_cache
@@ -257,10 +260,11 @@ class CPASessionPlugin(MaiBotPlugin):
             key = await asyncio.to_thread(vision_cache_key, request, items)
             if key is not None:
                 return await cache.generate(key, session_id, lambda: self._generate_native(request, items, session_id, replyer))
-        return await self._generate_native(request, items, session_id, replyer)
+        return await self._generate_native(request, items, session_id, replyer, track_prefix=session is not None)
 
     async def _generate_native(
         self, request: dict[str, Any], items: list[ContextItem], session_id: str, replyer: bool,
+        *, track_prefix: bool = False,
     ) -> dict[str, Any]:
         # RPC 快照不携带 replay。相同 Item 未经 Hook 改写时复用本插件的原生回放项。
         for index, item in enumerate(items):
@@ -324,6 +328,11 @@ class CPASessionPlugin(MaiBotPlugin):
                 self._replay[item.meta.item_id] = item
             while len(self._replay) > self.CACHE_LIMIT:
                 self._replay.popitem(last=False)
+            raw_data = response.provider_response
+            if track_prefix and isinstance(raw_data, dict):
+                prefix = self._prefix_trace.compare(cache_key, response.request_wire_payload)
+                if prefix is not None:
+                    raw_data = {**raw_data, "qqbot_prefix_diagnostic": prefix}
             return {
                 "item_schema_version": 1,
                 "output_items": serialize_context_items_snapshot(response.output_items),
@@ -333,7 +342,7 @@ class CPASessionPlugin(MaiBotPlugin):
                     key: sum(usage[key] for usage in usages)
                     for key in ("prompt_tokens", "completion_tokens", "total_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens")
                 } if usages else None,
-                "raw_data": response.provider_response,
+                "raw_data": raw_data,
             }
         finally:
             await cast(Any, client).client.close()
@@ -344,6 +353,7 @@ class CPASessionPlugin(MaiBotPlugin):
         self._sessions.clear()
         self._replay.clear()
         self._history_windows.clear()
+        self._prefix_trace.clear()
 
 
 def create_plugin() -> MaiBotPlugin:

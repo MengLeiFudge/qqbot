@@ -5,10 +5,12 @@ import re
 from typing import Any
 
 
-BATCH_MESSAGES = 32
+BATCH_MESSAGES = 96
 MAX_WINDOWS = 24
 MAX_WINDOW_BYTES = 8 * 1024 * 1024
-MESSAGE_ID = re.compile(r'^<message msg_id="(-?[0-9]+)"(?: |>)')
+MESSAGE_ID = re.compile(r'^<message msg_id="([^"<>]+)"(?: |>)')
+DEFERRED_TOOLS_REMINDER = "<system-reminder>\n以下工具当前未直接暴露给你，但可以通过 tool_search 工具发现并在后续轮次中使用：\n"
+TOOL_ITEMS = {"ReasoningItem", "FunctionCallItem", "FunctionCallOutputItem"}
 
 Item = dict[str, Any]
 Entry = tuple[str | None, Item]
@@ -24,6 +26,37 @@ def message_id(item: Item) -> str | None:
     return match[1] if match else None
 
 
+def order_request(items: list[Item], *, replyer: bool, static_rules: tuple[str, ...]) -> list[Item]:
+    """保留真实消息的相对顺序，分开会话规则与本轮补充资料。"""
+    if not items or items[0].get("item_type") != "SystemMessageItem":
+        return items
+    first = 1
+    while first < len(items) and items[first].get("item_type") == "SystemMessageItem":
+        if (items[first].get("meta") or {}).get("item_id") not in static_rules:
+            break
+        first += 1
+    body = items[first:]
+    if replyer:
+        if any(item.get("item_type") in TOOL_ITEMS for item in body):
+            return items
+        history = []
+        references = []
+        for item in body:
+            target = history if message_id(item) or item.get("item_type") == "AssistantMessageItem" else references
+            target.append(item)
+        return [*items[:first], *history, *references]
+
+    for index, item in enumerate(body):
+        parts = item.get("parts") or ()
+        if item.get("item_type") != "UserMessageItem" or len(parts) != 1:
+            continue
+        text = parts[0].get("text", "")
+        if text.startswith(DEFERRED_TOOLS_REMINDER) and text.endswith("\n</system-reminder>"):
+            # 使用本轮原生的工具可见性清单，避免在启停工具后发送旧清单。
+            return [*items[:first], item, *body[:index], *body[index + 1:]]
+    return items
+
+
 def _item_bytes(item: Item) -> int:
     return sum(
         len(value.encode("utf-8")) if isinstance(value, str) else 0
@@ -33,7 +66,7 @@ def _item_bytes(item: Item) -> int:
 
 
 def _same_assistant_text(left: Entry, right: Entry) -> bool:
-    return left[0] is right[0] is None and left[1].get("parts") == right[1].get("parts")
+    return left[0] is None and right[0] is None and left[1].get("parts") == right[1].get("parts")
 
 
 class HistoryWindows:

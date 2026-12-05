@@ -69,7 +69,7 @@ QQ、B站、GitHub、账单管理、图片托管和 localhost DSP 共享检索�
 
 QQBot 普通生成使用 `qqbot-deepseek-flash`，由 CPA `127.0.0.1:8317` 路由到本机 WorkBuddy2API `127.0.0.1:7863` 的 `cn:deepseek-v4.1-flash`。Pi 子代理默认使用共用别名 `deepseek-flash`。OpenCode Go 已停用。官网联网搜索、嵌入与重排序仍按上文路由。
 
-CPA 的 `routing.session-affinity` 为开启状态。WorkBuddy 兼容渠道设置 `support-prompt-cache-key: true`，使显式 `prompt_cache_key` 经过 Responses 到 Chat Completions 的转换后仍能到达 WorkBuddy2API。`cpa_session` 按 bot、会话和 Planner / Replyer 阶段设置稳定的键。Pi 子代理复用已保存的会话时沿用原会话键。WorkBuddy2API 优先读取请求体内的显式会话字段，账号不可用或并发容量不足时仍可换账号。
+CPA 的 `routing.session-affinity` 为开启状态。WorkBuddy 兼容渠道设置 `support-prompt-cache-key: true`，使显式 `prompt_cache_key` 经过 Responses 到 Chat Completions 的转换后仍能到达 WorkBuddy2API。`cpa_session` 按 bot、会话和 Planner / Replyer 阶段设置稳定的键。Pi 子代理向 CPA 发送父会话粘性头，向 WorkBuddy 使用各自的缓存键，续接时复用该键。WorkBuddy2API 从请求体读取会话键，账号绑定有效期为 6 小时。账号不可用或并发容量不足时仍可换号。
 
 核对粘性时，在同一模型、会话及阶段内比较相邻请求的实际账号和间隔。用缓存输入 token 除以总输入 token，并将超出粘性有效期和并发回退的请求单独核对。[CPA 会话插件](../plugins/maibot/cpa_session/README.md)
 

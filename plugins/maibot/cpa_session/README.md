@@ -4,7 +4,11 @@
 
 启用 `config.toml` 的 `plugin.enabled`，把 `config/model_config.toml` 中指向 CPA 的生成 provider 的 `client_type` 改成 `cpa_responses`，然后重启 MaiBot。保留 provider 名称、地址、密钥及生成参数。发给 CPA 的模型标识使用 `qqbot-deepseek-flash`。夜凛启动允许表已包含本传输插件。
 
-插件使用框架现有的 `OpenAIResponsesClient.get_response` 和原生序列化。当前请求的消息、图片、引用和工具输出均照常保留。插件按会话和阶段在内存中补回刚滚出窗口的聊天，每累计 32 条移除一批补回的旧消息。Replyer 同时保留这些消息之间已发送的机器人正文。无重叠的窗口从原生历史重新开始，单窗口限 8 MiB，最多保留 24 个窗口，卸载时清空。独立辅助调用使用本次逻辑请求 ID。
+插件使用框架现有的 `OpenAIResponsesClient.get_response` 和原生序列化。当前请求的消息、图片、引用和工具输出均照常保留。插件按会话和阶段在内存中补回刚滚出窗口的聊天，每累计 96 条移除一批补回的旧消息。Replyer 同时保留这些消息之间已发送的机器人正文。无重叠的窗口从原生历史重新开始，单窗口限 8 MiB，最多保留 24 个窗口，卸载时清空。独立辅助调用使用本次逻辑请求 ID。
+
+Planner 将本轮原生的延迟工具提示放在固定规则后。这个提示随已授权工具变化而更新。Replyer 将引用、要求等补充项放在聊天历史后，保留聊天消息原有顺序。
+
+`wire_response.raw_data.qqbot_prefix_diagnostic` 记录同会话及阶段相邻 CPA 请求的相同 Item 数、字节数和首个变化的 Item 类型。统计从原生 Responses 客户端生成的出站输入计算，只保存指标。WorkBuddy 的付费命中率仍从账单取得。
 
 插件按名称排列本轮已核准的工具。工具权限、原生动态工具发现及请求中的真实参数仍由框架决定。
 
