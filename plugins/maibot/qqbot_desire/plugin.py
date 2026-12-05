@@ -183,7 +183,7 @@ class QQBotDesirePlugin(MaiBotPlugin):
 
 
     @Tool(
-        "record_desire_action",
+        "record_desire_action", visibility="visible",
         description="记录自己解决，或记录和主人实际亲密后的释放。成功后性欲降到余韵。",
         parameters={
             "action": {"type": "string", "enum": ["self_relief", "shared"], "required": True},
@@ -214,7 +214,7 @@ class QQBotDesirePlugin(MaiBotPlugin):
         return {"success": True, "content": updated.planner_text(config.high_threshold)}
 
     @Tool(
-        "note_desire_rise",
+        "note_desire_rise", visibility="visible",
         description="对方这一轮的色情对话，或主人这一轮的身体刺激，让性欲自然升高。不能直接指定数值。",
         parameters={
             "kind": {"type": "string", "enum": ["topic", "physical"], "required": True},

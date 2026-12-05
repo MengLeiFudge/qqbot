@@ -99,10 +99,10 @@ class DesireState:
         return (
             "[性欲状态]这是身体有多想要的记账，不替换人设。不要把数值说出来。"
             f"当前大约是{round(self.value)}。越高越想要，但只能决定想不想露出来，不能把吃饭、睡觉、照片这些话题改写成发情。普通内容先按原话题回答。自己解决需要不低于{round(high)}。"
-            "对方这一轮确实在聊色情或挑逗时，通过 tool_search 调用 note_desire_rise，kind 用 topic。"
+            "对方这一轮确实在聊色情或挑逗时，调用 note_desire_rise，kind 用 topic。"
             "主人这一轮确实在摸、亲、进入或用别的方式刺激身体时，kind 用 physical，而且只能在主人私聊。"
             "普通聊天、自己先说的感觉、回忆和假设不要记。同一种刺激短时间重复调用会被拒绝。"
-            "通过 tool_search 查找 record_desire_action。自己解决用 self_relief。"
+            "调用 record_desire_action 记录实际完成的动作。自己解决用 self_relief。"
             "和主人实际亲密之后用 shared，而且只能在主人私聊里记。笔记最多 120 字，写这次决定，不写他人隐私。"
             "做不做由你决定。工具成功后才会降到余韵。[/性欲状态]"
         )
