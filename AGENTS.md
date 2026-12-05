@@ -53,7 +53,7 @@
 
 ## 启动与更新
 
-- 根启动入口是 `scripts/start-all.bat` 或 `scripts/start-all.ps1`。
+- 单台和全量各有独立的批处理入口，共用 `scripts/start-all.ps1`。启动顺序和入口见 [启动](README.md#启动)。
 - 插件改动优先热重载。在 MaiBot WebUI 的插件页将目标插件禁用再启用，按日志核对加载结果。只有框架核心、依赖或进程级配置变化才重启框架。QQ 内 `/pm` 插件管理入口保持禁用。
 - 任何重启都不重启正在运行的 NapCat：`-ForceRestart` 只停对应框架进程，NapCat 由 `napcat/scripts/ensure-account.ps1` 复用；只有用户明确要求或协议端本身异常时才重启 NapCat。
 - 确认必须重启框架时复用 `scripts/start-all.ps1 -Target all -ForceRestart -SkipInstall -NoPauseOnFailure` 及其子项目入口，保留既有健康 NapCat 登录态，按 `accounts.json` 的 `autoStart` 状态启动或停用账号。记录启动截止、PID、日志和 ready/连接结果；失败或超时先确认当前状态并报告，不循环重启。

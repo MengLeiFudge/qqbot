@@ -58,4 +58,4 @@ MaiBot 插件运行在各自的 runner 子进程。在 WebUI 插件页将插件�
 
 框架版本和插件部署命令见 [框架与插件部署](framework-deployment.md)。
 
-日常从根 `scripts/start-all.ps1 -Target all -SkipInstall -NoPauseOnFailure` 启动云栖、夜凛、蓝铃、风铃。单独维护风铃可使用 `-Target fengling`。按既有入口等待 NapCat、WebUI 与适配器连接，不重复启动或循环重启；日志位于根 `logs/startup/`、各工作树 `logs/` 和 `napcat/data/logs/accounts/<Target>/`。
+日常启用或重启使用根 [五个启动入口](../README.md#启动)。启动异常时先查看 `logs/startup/`、各工作树的 `logs/` 和 `napcat/data/logs/accounts/<Target>/`，等当前启动完成或退出后再处理。

@@ -316,7 +316,7 @@ try {
     else {
         Write-Host "[qqbot] Starting target '$Target'."
         $launchFailures = [System.Collections.Generic.List[string]]::new()
-        $canPipeline = ($accounts.Count -gt 1) -and (@($accounts | Where-Object { $_.connectionMode -ne "forward-server" }).Count -eq 0)
+        $canPipeline = @($accounts | Where-Object { $_.connectionMode -ne "forward-server" }).Count -eq 0
         if ($canPipeline) {
             Write-Host "[qqbot] 阶段 1/2：按顺序串行确认各账号 NapCat 登录就绪。"
             foreach ($account in $accounts) {

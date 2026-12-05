@@ -56,13 +56,13 @@ QQ 候选来自已有独立运行包、`data/downloads/QQ*.exe` 缓存、QQ 官�
 ## 固定端口
 
 - 云栖 `1443944862`：forward server `127.0.0.1:6201`，面板 6101
-- 夜凛 `2629227874`：forward server `127.0.0.1:6202`，面板 6102（暂不启动）
+- 夜凛 `2629227874`：forward server `127.0.0.1:6202`，面板 6102
 - 蓝铃 `3600812036`：forward server `127.0.0.1:6203`，面板 6103
 - 风铃 `3056830689`：forward server `127.0.0.1:6204`，面板 6104
 
 四个账号的面板端口由 `accounts.json` 的 `napcatWebuiPort` 维护，`configure-account.ps1` 在启动前写入共享 `webui.json`；不要手工改面板端口。NapCat 面板共用同一 token，按账号端口访问 `http://127.0.0.1:<面板端口>/webui`。
 
-根入口日常使用 `all/yunqi/yelin/lanling/fengling`；`all` 自动管理清单中 `autoStart=true` 的账号，夜凛暂时关闭。注销账号 `3109326090` 已移出清单，不再启动。单独维护风铃的 NapCat 时可在 Windows PowerShell 中运行：
+根入口日常使用 `all/yunqi/yelin/lanling/fengling`，`all` 自动管理清单中 `autoStart=true` 的账号。注销账号 `3109326090` 已移出清单。单独维护风铃的 NapCat 时可在 Windows PowerShell 中运行：
 
 ```powershell
 .\scripts\ensure-account.ps1 -Target fengling
@@ -72,12 +72,4 @@ QQ 候选来自已有独立运行包、`data/downloads/QQ*.exe` 缓存、QQ 官�
 
 扫码时请使用账号启动窗口里显示的二维码。每个账号只显示 1 张码：需要第二张码时，启动器立即停掉该账号并持续压住 NapCat 的自愈重启（连续 30 秒无进程才退出），同时写入 `data/login-pause/`，等人到齐后手动重新启动。`cache/qrcode.png` 由多个账号共用，已打开的图片不会自动更新，其他账号重新登录时也可能覆盖它。等待扫码期间不要重复启动。
 
-根 `scripts\start-all.ps1` 按账号清单顺序逐个打开账号窗口：前一个账号扫码完成、OneBot 连接就绪后，才打开下一个，不并行启动。每个账号窗口会等待扫码、登录和 OneBot 连接完成，再调用 `hide-account-windows.ps1` 隐藏该账号 `start-account.ps1` 进程树拥有的 QQ/NapCat 窗口。失败或超时时不收窗。主控与账号窗口的启动日志见根目录 `logs/startup/`，NapCat 原始日志见 `data/logs/accounts/<Target>/`。
-
-需要手动重新打开蓝铃登录窗口时，在 `D:\project\qqbot` 的 PowerShell 中运行：
-
-```powershell
-.\napcat\scripts\ensure-account.ps1 -Target lanling -ForceRestart -UseChildWindow
-```
-
-使用蓝铃账号的手机 QQ 扫描窗口里的二维码并确认登录。窗口也会打印当前二维码图片路径；只显示一张码，需要第二张时命令会停掉账号并写入 `data/login-pause/`。这个命令只重启蓝铃的 NapCat，不清除登录数据。正常使用仍运行根 `scripts\start-all.bat`，等待扫码期间不要重复启动。
+日常使用根工作区的 [五个启动入口](../README.md#启动)。登录窗口在账号 OneBot 就绪后自动收起。NapCat 本体继续在后台运行，主控与账号窗口的启动日志见 `logs/startup/`，NapCat 原始日志见 `napcat/data/logs/accounts/<Target>/`。

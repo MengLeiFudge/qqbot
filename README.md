@@ -5,7 +5,7 @@
 | Target | 账号 | QQ | OneBot | 框架与职责 |
 | --- | --- | --- | --- | --- |
 | `yunqi` | 云栖 | `1443944862` | `6201` forward server | MaiBot，聊天和固定功能 |
-| `yelin` | 夜凛 | `2629227874` | `6202` forward server | MaiBot，暂停启动 |
+| `yelin` | 夜凛 | `2629227874` | `6202` forward server | MaiBot，聊天和固定功能 |
 | `lanling` | 蓝铃 | `3600812036` | `6203` forward server | MaiBot，独立聊天、日记与工作区 |
 | `fengling` | 风铃 | `3056830689` | `6204` forward server | MaiBot，独立聊天、日记与工作区 |
 
@@ -24,14 +24,15 @@ Set-Location qqbot
 
 ## 启动
 
-```powershell
-.\scripts\start-all.bat all
-.\scripts\start-all.bat yunqi
-.\scripts\start-all.bat fengling
-.\scripts\start-all.bat lanling
-```
+| 启动范围 | 入口 |
+| --- | --- |
+| 全部启用的账号 | [start-all.bat](scripts/start-all.bat) |
+| 云栖 | [start-yunqi.bat](scripts/start-yunqi.bat) |
+| 夜凛 | [start-yelin.bat](scripts/start-yelin.bat) |
+| 蓝铃 | [start-lanling.bat](scripts/start-lanling.bat) |
+| 风铃 | [start-fengling.bat](scripts/start-fengling.bat) |
 
-`all` 启动清单中 `autoStart=true` 的账号。每个账号在独立窗口按现有顺序等待 NapCat、框架和 OneBot 连接，成功后关闭启动窗口，失败时在 `logs/startup/` 查看原因。`-ForceRestart` 只重启框架，复用健康 NapCat 登录。`-SkipInstall` 要求已有依赖环境。首次启动应省略此参数。
+单台先确认 NapCat 登录，在线时直接复用，再重启该台 MaiBot。全量按清单顺序逐个确认 NapCat，全部就绪后并行重启 MaiBot。登录或启动窗口在就绪后自动收起。启动失败时查看 `logs/startup/`。已有依赖环境时可传 `-SkipInstall`。
 
 ## 日常维护
 

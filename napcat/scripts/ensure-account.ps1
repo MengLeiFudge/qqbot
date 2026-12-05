@@ -20,6 +20,40 @@ $MarkerRoot = Join-Path $DataRoot "quick-login"
 $ConfigureScript = Join-Path $ScriptRoot "configure-account.ps1"
 $BuiltinScript = Join-Path $ScriptRoot "ensure-builtin-plugin.ps1"
 $StartScript = Join-Path $ScriptRoot "start-account.ps1"
+$HideScript = Join-Path $ScriptRoot "hide-account-windows.ps1"
+
+if ($UseChildWindow) {
+    $loginArguments = @("-Target", $Target, "-TimeoutSeconds", $TimeoutSeconds, "-MaxQrAttempts", $MaxQrAttempts)
+    if ($ForceRestart) { $loginArguments += "-ForceRestart" }
+    if ($IgnoreLoginPause) { $loginArguments += "-IgnoreLoginPause" }
+
+    # 可见窗口只运行登录等待；NapCat 本体始终由内层入口在后台启动。
+    $command = @'
+$ErrorActionPreference = 'Stop'
+try {{
+    $Host.UI.RawUI.WindowTitle = 'QQBot NapCat login - {0}'
+    & '{1}' {2}
+    if ($LASTEXITCODE -ne 0) {{ throw "NapCat login exited with code $LASTEXITCODE." }}
+    & '{3}' -Target '{0}'
+    exit 0
+}}
+catch {{
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    [void](Read-Host '按 Enter 关闭登录窗口')
+    exit 1
+}}
+'@ -f $Target, $PSCommandPath.Replace("'", "''"), ($loginArguments -join " "), $HideScript.Replace("'", "''")
+    $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $window = Start-Process -FilePath "powershell.exe" -ArgumentList @(
+        "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", $encodedCommand
+    ) -WindowStyle Normal -PassThru
+    try {
+        [void]$window.Handle
+        $window.WaitForExit()
+        exit $window.ExitCode
+    }
+    finally { $window.Dispose() }
+}
 
 $manifest = Get-Content -Path $AccountsPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $items = @($manifest.accounts | Where-Object { $_.target -eq $Target })
@@ -37,8 +71,7 @@ New-Item -ItemType Directory -Path $LogRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $MarkerRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $PauseRoot -Force | Out-Null
 $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
-$logName = if ($UseChildWindow) { "napcat-{0}.window.out.log" } else { "napcat-{0}.out.log" }
-$stdoutLog = Join-Path $LogRoot ($logName -f $timestamp)
+$stdoutLog = Join-Path $LogRoot ("napcat-{0}.out.log" -f $timestamp)
 $stderrLog = Join-Path $LogRoot ("napcat-{0}.err.log" -f $timestamp)
 
 function Test-TcpPort {
@@ -483,24 +516,8 @@ try {
         "-File", $StartScript,
         "-Account", $account
     )
-    $start = @{
-        FilePath = "powershell.exe"
-        ArgumentList = $arguments
-        PassThru = $true
-    }
-    if ($UseChildWindow) {
-        $start.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Normal
-        # Tee preserves the interactive console and supplies account-owned login diagnostics to the parent.
-        $command = '"& ''{0}'' -Account ''{1}'' | Tee-Object -FilePath ''{2}''; exit $LASTEXITCODE"' -f `
-            $StartScript.Replace("'", "''"), $account, $stdoutLog.Replace("'", "''")
-        $start.ArgumentList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $command)
-    }
-    else {
-        $start.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
-        $start.RedirectStandardOutput = $stdoutLog
-        $start.RedirectStandardError = $stderrLog
-    }
-    $process = Start-Process @start
+    $process = Start-Process -FilePath "powershell.exe" -ArgumentList $arguments `
+        -WindowStyle Hidden -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru
     Write-Host "[NapCat] Starting $($item.label) account $account. pid=$($process.Id)"
 
     if (-not (Wait-AccountReady -Processes @($process) -LogPath $stdoutLog)) {
@@ -508,9 +525,8 @@ try {
     }
     Set-Content -Path $markerPath -Value (Get-Date).ToString("o") -Encoding ASCII
     if (Test-Path -LiteralPath $pausePath) { Remove-Item -LiteralPath $pausePath -Force }
-    $logSummary = if ($UseChildWindow) { "child window ; $stdoutLog" } else { "$stdoutLog ; $stderrLog" }
     Start-LoginWatch -WatchLogPath $stdoutLog
-    Write-Host "[NapCat] $($item.label) is ready on OneBot port $port. PID: $($process.Id). Logs: $logSummary"
+    Write-Host "[NapCat] $($item.label) is ready on OneBot port $port. PID: $($process.Id). Logs: $stdoutLog ; $stderrLog"
     exit 0
 }
 finally {
