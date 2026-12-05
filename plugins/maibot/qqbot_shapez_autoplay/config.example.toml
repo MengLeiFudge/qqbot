@@ -1,0 +1,18 @@
+[plugin]
+enabled = false
+config_version = "0.1.0"
+
+[autoplay]
+# 从账号清单填写本机启用挂机的机器人 QQ。
+bot_qq = ""
+# 留空可关闭后台桥探测。
+bridge_url = "ws://127.0.0.1:8765"
+bridge_token = ""
+default_interval_seconds = 45
+default_max_cycles = 40
+min_idle_after_message_seconds = 15
+
+# 可选。按本机时间计算，支持跨午夜，与结束小时相同则关闭。
+# [autoplay.quiet_hours]
+# start_hour = 0
+# end_hour = 8

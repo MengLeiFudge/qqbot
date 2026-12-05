@@ -51,7 +51,7 @@
       "qqbot_workspace"
     ],
     "yunqi": {
-      "includePlugins": ["qqbot_artifact", "qqbot_dsp_index"]
+      "includePlugins": ["qqbot_artifact", "qqbot_dsp_index", "qqbot_shapez_autoplay"]
     },
     "chatOnly": {
       "excludePlugins": [

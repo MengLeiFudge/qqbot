@@ -26,6 +26,8 @@ Windows 实例的生图、群文件发布和养鲲使用公共插件提供的文
 
 部署清单只向云栖分发 `qqbot_artifact`（8080 产物发布）和 `qqbot_dsp_index`（8081 DSP 向量索引及检索服务）。四台都启用 `qqbot_knowledge`，它从 `127.0.0.1:8081` 获取检索证据并注入 Replyer。迁移云栖时，DSP 正文和索引须用同一份快照。[DSP 索引部署](../plugins/maibot/qqbot_dsp_index/README.md)
 
+`qqbot_shapez_autoplay` 也由部署清单只分发给云栖。配置启用后，主人在 QQ 私聊里按需开启挂机。 [Shapez 挂机配置与操作](../plugins/maibot/qqbot_shapez_autoplay/README.md)
+
 ## 本机数据
 
 | 目录 | 内容 |
