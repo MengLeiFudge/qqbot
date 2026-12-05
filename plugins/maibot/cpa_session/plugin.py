@@ -16,7 +16,7 @@ from maibot_sdk.types import ErrorPolicy, HookMode, HookOrder
 from src.config.model_configs import APIProvider
 from src.llm_models.model_client.base_client import ResponseRequest
 from src.llm_models.model_client.openai_responses_client import OpenAIResponsesClient
-from src.llm_models.payload_content.context_item import ContextItem, ReasoningItem
+from src.llm_models.payload_content.context_item import ContextItem, ContextItemBuilder, ReasoningItem, RoleType
 from src.llm_models.request_snapshot import (
     deserialize_context_items_snapshot,
     deserialize_model_info_snapshot,
@@ -28,6 +28,7 @@ from src.llm_models.request_snapshot import (
 
 from .history_window import HistoryWindows, compact_tail, order_request
 from .interruption import ReplyInterruption, ReplyTurn
+from .planner_history import HISTORICAL_TOOL_NOTE, PlannerHistory
 from .prefix_trace import PrefixTrace
 from .route_key import daily_cache_key
 from .time_context import place_source_times
@@ -86,6 +87,7 @@ class CPASessionPlugin(MaiBotPlugin):
         self._sessions: OrderedDict[str, tuple[str, bool]] = OrderedDict()
         self._replay: OrderedDict[str, ContextItem] = OrderedDict()
         self._history_windows = HistoryWindows()
+        self._planner_history = PlannerHistory()
         self._prefix_trace = PrefixTrace(limit=24)
         self._instance_name = Path(__file__).resolve().parents[2].name
         self._interruption = ReplyInterruption()
@@ -149,7 +151,7 @@ class CPASessionPlugin(MaiBotPlugin):
     async def mark_first_sent(
         self, message: Any = None, sent: bool = False, reply_message_id: str = "", **_kwargs: Any,
     ) -> dict:
-        """只用原生回复的成功回执关闭本轮取消资格。"""
+        """记录成功发送的正文回执，并关闭对应回复轮次的取消资格。"""
         session_id = message.get("session_id") if isinstance(message, dict) else None
         turn = self._interruption.reply_turns.get(session_id)
         if sent and turn is not None and reply_message_id == turn.target_id:
@@ -157,6 +159,8 @@ class CPASessionPlugin(MaiBotPlugin):
             planner = self._interruption.turns.get(session_id)
             if planner is not None:
                 planner.first_sent = True
+        if sent is True and isinstance(message, dict):
+            self._planner_history.record_sent(message)
         return {"action": "continue"}
 
     @API("resume_cancelled_reply", description="重新排队被同发送者补充取消的待发送回复", version="1", public=True)
@@ -253,14 +257,23 @@ class CPASessionPlugin(MaiBotPlugin):
             )
         session_id, replyer = session if session is not None else (request.get("logical_turn_id") or uuid4().hex, False)
         transition = ""
+        restored_tools = False
         if session is not None:
             snapshot = _static_rules_first(snapshot)
             if not replyer:
                 snapshot = place_source_times(snapshot)
             snapshot = self._history_windows.retain(session, snapshot, static_rules=STATIC_RULE_ORDER)
             transition = self._history_windows.transition(session)
+            if not replyer:
+                snapshot, restored_tools = self._planner_history.prepare(
+                    session_id, snapshot, request["tool_options"], contiguous=transition in {"append", "batch"},
+                )
             snapshot = compact_tail(order_request(snapshot, replyer=replyer, static_rules=STATIC_RULE_ORDER))
         items = deserialize_context_items_snapshot(snapshot)
+        if restored_tools:
+            items.append(
+                ContextItemBuilder().set_role(RoleType.System).add_text_content(HISTORICAL_TOOL_NOTE).build()
+            )
 
         cache = self._vision_cache
         if cache is not None and session is None and not request["tool_options"]:
@@ -361,6 +374,7 @@ class CPASessionPlugin(MaiBotPlugin):
         self._sessions.clear()
         self._replay.clear()
         self._history_windows.clear()
+        self._planner_history.clear()
         self._prefix_trace.clear()
 
 
