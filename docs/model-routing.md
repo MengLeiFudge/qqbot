@@ -35,6 +35,8 @@ QQ、B站、GitHub、账单管理、图片托管和 localhost DSP 共享检索�
 - MaiBot 按 `data/MaiBot.db` 的 `llm_usage.request_type` 汇总调用次数、缓存命中/未命中输入和输出 token，分别计算三类费用。输出包含供应商计入的推理 token，不能用聊天正文长度估算。
 - 缓存排查使用 `logs/maisaka_prompt/planner/<会话目录>/*.json` 中 `generation_attempts[].wire_request` 的实际输入和工具定义，比较同会话相邻请求的首个差异。Responses 的命中量取 `wire_response.usage.input_tokens_details.cached_tokens`；请求快照缺少 usage 时保留未知，不以 trace 中的零值替代。
 - 保持固定系统规则和工具定义的内容、顺序稳定。本轮身份表、时间、即时状态和检索证据等动态信息使用公开 Hook 作为独立上下文放在稳定历史之后，并保留原有角色与优先级语义；把这些信息拼入开头的系统提示词，会截断可复用的连续前缀。历史窗口滚动和历史项重排也要单独核对。
+- Planner 按条数从末尾选取历史，Replyer 使用原生运行时历史。共享配置关闭按轮重写旧助手项的 `enable_context_optimization`。`cpa_session` 在 provider 发送前按批次补回刚滚出窗口的旧聊天。原生当前轮的完整输入、图片和历史查询继续可用。离线字节前缀比例用来定位首个差异，付费缓存命中率用供应商实际命中的输入 token 计算。
+- 共享策略已停用表达方式学习、行为与场景学习、黑话使用与学习、中期自动归纳、记忆片段生成、聊天摘要写回和人物事实写回。现有记忆查询与近期原消息读取照常可用。
 - MaiBot 的成功调用统计不等于供应商最终账单。检查 `logs/maisaka_prompt/llm_error/` 中失败和重试的各次尝试；已有返回 usage 的截断结果可能消耗完整输出额度。核对请求与尝试标识后补算未落库用量，缺少 usage 的超时不能估作零，也不能据此声称已完全对账。
 - 调整后只用获准的验证或自然产生的新请求评估命中率，记录样本数和统计时段，同时确认所需状态仍在有效输入中。跨时段聊天内容和上下文长度不同，不能把命中率变化直接换算成固定节省比例。
 
@@ -63,16 +65,12 @@ QQ、B站、GitHub、账单管理、图片托管和 localhost DSP 共享检索�
 - 获准进行隔离模型回放时，保留实际模型参数、上下文及工具调用/结果配对，工具项的 `logical_turn_id` 必须与调用一致；回放输入不合法时先修正输入，不能把失败当作机器人性能结论。
 - 新增或调整聊天插件后，除账号 ready 和 OneBot 连接外，还要核对当前进程、当前版本的插件注册完成和启用日志。MaiBot 本地插件必须覆盖 `on_load`、`on_unload` 和 `on_config_update`，初始化中途失败也须能安全卸载；按框架实际 Hook 规格检查模式和错误策略，禁止在不允许 abort 的 Hook 上声明 `ErrorPolicy.ABORT`。SDK 能收集组件、Runner 能加载源码均不代替 Host 注册成功。所需插件完成注册、启用且基础连接恢复只证明启动就绪；回复或发送链变更还须验证原生后处理后的消息命中目标网关、首段及后续段正确送出、明确失败不记成功，不能用启动就绪替代完整发送验证。获准隔离检查时截获网关出口并保留原生发送及路由流程；实际聊天送达须有自然新消息或明确授权的发送证据。
 
-## OpenCode Go
+## WorkBuddy2API
 
-接入 Go 前先核对[官方适用客户端说明](https://opencode.ai/docs/console/go/#where-can-i-use-it)。Go 面向 OpenCode 与类似的编码 Agent；普通 QQ 聊天不属于文档说明的流量类型。补齐 HTTP 头只解决协议要求，不能据此认定普通聊天受支持。客户端使用自身真实的 `User-Agent`，不冒用 OpenCode 或其他编码客户端。
+QQBot 普通生成使用 `qqbot-deepseek-flash`，由 CPA `127.0.0.1:8317` 路由到本机 WorkBuddy2API `127.0.0.1:7863` 的 `cn:deepseek-v4.1-flash`。Pi 子代理默认使用共用别名 `deepseek-flash`。OpenCode Go 已停用。官网联网搜索、嵌入与重排序仍按上文路由。
 
-Go 要求每段对话携带稳定的 `x-opencode-session`，机器人在请求级 HTTP 头中直接发送，使用框架已有的真实会话 ID；重试和同一对话的工具续轮复用同一个值。框架内部存在 `session_id` 不等于 HTTP 请求已携带该头；静态 provider headers 也不会自动按对话替换。CPA 应透传客户端已有的 `x-opencode-session` 与真实 `User-Agent`，不能给所有对话写死同一个会话值，也不能为每次请求重新生成。
+CPA 的 `routing.session-affinity` 为开启状态。WorkBuddy 兼容渠道设置 `support-prompt-cache-key: true`，使显式 `prompt_cache_key` 经过 Responses 到 Chat Completions 的转换后仍能到达 WorkBuddy2API。`cpa_session` 按 bot、会话和 Planner / Replyer 阶段设置稳定的键。Pi 子代理复用已保存的会话时沿用原会话键。WorkBuddy2API 优先读取请求体内的显式会话字段，账号不可用或并发容量不足时仍可换账号。
 
-MaiBot 通过 `cpa_session` 将指向 CPA 的生成 provider 的 `client_type` 设为 `cpa_responses`。插件通过 Planner、Replyer 的请求 Hook 关联会话 ID，在原有 `OpenAIResponsesClient.get_response` 调用中增加请求级头。没有聊天会话的独立辅助调用使用本次请求 ID。[CPA 会话插件](../plugins/maibot/cpa_session/README.md)
-
-机器人的普通生成请求使用只登记在 OpenCode Go 上的 `qqbot-deepseek-flash`（上游 `deepseek-v4.1-flash`）。`deepseek-flash` 仍是共用别名：wb 反代优先级 9，Go 也保留该别名且优先级 5，DeepSeek 官网为默认优先级；Pi 等其他客户端继续使用它。wb 对内容过滤返回 HTTP 200，CPA 不会因此改走 Go，所以机器人不能再请求 `deepseek-flash`。官网联网搜索仍直接使用官网的 `deepseek-flash`，不走这条别名。Go 的 OpenAI 兼容 Base URL 为 `https://opencode.ai/inference/go/openai/v1`。嵌入与重排序仍分别遵守本页原有路由约束。
-
-管理页测试缺少会话头时的 400 只证明该测试请求不满足 Go 的要求，不能代替机器人请求链路的判断。接入验收需核对会话头的稳定性、不同对话的隔离、CPA 选中的实际上游，以及工具续轮与读图等直接受影响的行为；调用模型和发送聊天仍遵守项目的测试授权边界。
+核对粘性时，在同一模型、会话及阶段内比较相邻请求的实际账号和间隔。用缓存输入 token 除以总输入 token，并将超出粘性有效期和并发回退的请求单独核对。[CPA 会话插件](../plugins/maibot/cpa_session/README.md)
 
 维护 CPA 请求头时，写入配置后必须核对晚于改动时间的 `config successfully reloaded` 日志或新进程启动记录。没有热加载记录且实际出站仍使用旧请求头时，以现有可执行文件和配置单次重启 CPA，核对新 PID、`8317` 监听和启动日志；保留同名模型兜底与既有凭据。配置生效后，实际模型调用仍按授权边界验收。

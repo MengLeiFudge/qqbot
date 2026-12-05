@@ -5,7 +5,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, ClassVar, cast
 from urllib.parse import quote
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import asyncio
 import sqlite3
@@ -26,6 +26,7 @@ from src.llm_models.request_snapshot import (
     serialize_context_items_snapshot,
 )
 
+from .history_window import HistoryWindows
 from .interruption import ReplyInterruption, ReplyTurn
 from .vision_cache import VisionCache, vision_cache_key
 
@@ -81,6 +82,8 @@ class CPASessionPlugin(MaiBotPlugin):
         super().__init__()
         self._sessions: OrderedDict[str, tuple[str, bool]] = OrderedDict()
         self._replay: OrderedDict[str, ContextItem] = OrderedDict()
+        self._history_windows = HistoryWindows()
+        self._instance_name = Path(__file__).resolve().parents[2].name
         self._interruption = ReplyInterruption()
         self._vision_cache: VisionCache | None = None
 
@@ -235,12 +238,19 @@ class CPASessionPlugin(MaiBotPlugin):
         """还原公开请求类型，加会话头后直接交给原生 Responses 客户端。"""
         if operation != "response" or request["item_schema_version"] != 1:
             raise ValueError("CPA 会话 Provider 只接收 Context Item schema 1 的生成请求")
-        items = deserialize_context_items_snapshot(request["context_items"])
-        session = next(
-            (self._sessions[item.meta.item_id] for item in reversed(items) if item.meta.item_id in self._sessions),
-            None,
-        )
+        snapshot = request["context_items"]
+        # 主提示词的 Item ID 由本轮独立生成。共享的历史消息 ID 仅作兜底。
+        session = self._sessions.get(snapshot[0]["meta"]["item_id"]) if snapshot else None
+        if session is None:
+            session = next(
+                (self._sessions[item_id] for item in reversed(snapshot)
+                 if (item_id := item["meta"]["item_id"]) in self._sessions),
+                None,
+            )
         session_id, replyer = session if session is not None else (request.get("logical_turn_id") or uuid4().hex, False)
+        if session is not None:
+            snapshot = self._history_windows.retain(session, _static_rules_first(snapshot))
+        items = deserialize_context_items_snapshot(snapshot)
 
         cache = self._vision_cache
         if cache is not None and session is None and not request["tool_options"]:
@@ -267,17 +277,25 @@ class CPASessionPlugin(MaiBotPlugin):
         extra = dict(request["extra_params"])
         headers = {
             key: value for key, value in (extra.get("headers") or {}).items()
-            if key.lower() not in {"x-client-request-id", "x-opencode-session", "user-agent"}
+            if key.lower() not in {"x-client-request-id", "x-opencode-session", "x-session-id", "user-agent"}
         }
+        stage = "replyer" if replyer else "planner"
+        cache_key = uuid5(NAMESPACE_URL, f"qqbot:{self._instance_name}:{stage}:{session_id}").hex
         headers.update({
             "x-opencode-session": quote(session_id, safe=":"),
+            "X-Session-ID": cache_key,
             "User-Agent": "QQBot/MaiBot-cpa-session/0.1.1",
         })
         extra["headers"] = headers
+        if request["model_info"]["model_identifier"] == "qqbot-deepseek-flash":
+            body = dict(extra.get("body") or {})
+            body["prompt_cache_key"] = cache_key
+            extra["body"] = body
+        tools = deserialize_tool_options_snapshot(request["tool_options"])
         native_request = ResponseRequest(
             model_info=deserialize_model_info_snapshot(request["model_info"]),
             context_items=items,
-            tool_options=deserialize_tool_options_snapshot(request["tool_options"]),
+            tool_options=sorted(tools, key=lambda option: option.name) if tools else tools,
             max_tokens=request["max_tokens"],
             temperature=request["temperature"],
             response_format=deserialize_response_format_snapshot(request["response_format"]),
@@ -325,6 +343,7 @@ class CPASessionPlugin(MaiBotPlugin):
         await self._interruption.close()
         self._sessions.clear()
         self._replay.clear()
+        self._history_windows.clear()
 
 
 def create_plugin() -> MaiBotPlugin:

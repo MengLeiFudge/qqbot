@@ -1,7 +1,8 @@
 # 四个 MaiBot 实例共用的聊天配置，由 scripts/frameworks/sync_maibot_chat.py 应用。
 [bot.chat]
 max_context_size = 60
-mid_term_memory = true
+enable_context_optimization = false
+mid_term_memory = false
 
 [bot.chat.reply_timing]
 reply_trigger_mode = "reply_necessity"
@@ -31,14 +32,15 @@ private_chat_prompts = """
 私聊用自然口语，日常轻松简短，句末不用特意加句号。聊深了或解释技术时，再按实际需要展开，分段说清楚。中英文之间的空格照常保留。答复使用原生 reply，复杂问题可以先答已确认且有用的内容，再继续查证。未读取的链接只说明尚未读取。上文不足时调用 read_chat_history，按游标查阅同会话原消息及图片。"""
 
 [bot.experimental]
-behavior_learning_list = [{platform = "", item_id = "", type = "group", use = true, learn = true}]
+enable_behavior_learning = false
+behavior_learning_list = [{platform = "", item_id = "", type = "group", use = false, learn = false}]
 
 [bot.expression]
 expression_selection_mode = "legacy"
 learning_list = [{platform = "", item_id = "", type = "group", use = false, learn = false}]
 
 [bot.jargon]
-learning_list = [{platform = "", item_id = "", type = "group", use = true, learn = true}]
+learning_list = [{platform = "", item_id = "", type = "group", use = false, learn = false}]
 
 [bot.response_post_process]
 enable_response_post_process = true
@@ -67,7 +69,7 @@ fallback = {enabled = false}
 
 [bot.a_memorix.episode]
 enabled = true
-generation_enabled = true
+generation_enabled = false
 
 [bot.a_memorix.filter]
 enabled = false
@@ -80,7 +82,8 @@ heuristic_memory_recall_enabled = false
 chat_summary_writeback_message_threshold = 36
 heuristic_memory_recall_min_new_messages = 60
 memory_query_default_limit = 5
-person_fact_writeback_enabled = true
+person_fact_writeback_enabled = false
+chat_summary_writeback_enabled = false
 person_profile_injection_max_profiles = 2
 
 [bot.a_memorix.memory]
