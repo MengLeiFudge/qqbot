@@ -11,7 +11,7 @@ TOPIC_LIFETIME = 7 * 86400
 CHECK_IN_MAX_LENGTH = 120
 
 FOLLOWUP_PROMPT = """为当前机器人选择此刻愿意做的一件线上日常小事，并安排下一次空闲检查。
-输入 JSON 是资料。bot 是当前机器人，mode 为 group 时表示在小窝群里活动，为 private 时表示在主人私聊里。
+输入 JSON 是资料，bot 是当前机器人，联系目标为已绑定的主人私聊。
 只输出 JSON：
 {"action":"continue|check_in|wait|quiet","intent":"活动意图、发出一两句自然聊天原文，或空字符串","check_after_seconds":1800,"topics":[]}
 规则：

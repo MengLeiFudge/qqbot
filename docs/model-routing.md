@@ -44,13 +44,13 @@ QQ、B站、GitHub、账单管理、图片托管和 localhost DSP 共享检索�
 
 回复耗时优化以事实准确、原有人设、上下文理解和证据完整为前提，消息入口、媒体及历史能力遵守 [消息完整性与按需触发](message-context.md)。保持生成、分段、发送的顺序。MaiBot 通过原生 Planner 和 Replyer 生成正文。四个账号共用同一套回复分段规则，详见 [QQBot 回复分段](../plugins/maibot/qqbot_reply_timing/README.md#分段)。官网联网研究使用搜索插件自己的思考配置。涉及生成机制、提示词或思考强度的变化，先说明实际输入、预期收益和质量取舍，再在用户授权范围内实施。模型参数一致、调用更少或简单数字题正确都不足以证明质量等价。
 
-四台按任务选择思考强度。`planner`、`memory`、`mid_memory` 使用别名 `deepseek-flash`（`reasoning.effort = "medium"`）。`replyer`、`utils`、`expression_use`、`emoji`、`vlm`、`learner` 使用别名 `deepseek-flash-reply`（`reasoning.effort = "low"`）。两个别名都经 `DeepSeek` provider 请求 `qqbot-deepseek-flash`。这项设置旨在缩短正文生成和辅助任务的等待，规划和记忆整理使用更高一档。任务的上下文、输出余量和超时沿用共用配置。实际耗时及回复质量用获准的自然请求核对。[共用聊天配置](../deployment/maibot/chat-config.toml)
+四台按任务选择思考强度。`planner`、`replyer`、`utils`、`expression_use`、`emoji`、`vlm`、`learner` 使用别名 `deepseek-flash-reply`（`reasoning.effort = "low"`）。`memory`、`mid_memory` 使用别名 `deepseek-flash`（`reasoning.effort = "medium"`）。两个别名都经 `DeepSeek` provider 请求 `qqbot-deepseek-flash`。任务的上下文、输出余量和超时沿用共用配置。实际耗时及回复质量用获准的自然请求核对。[共用聊天配置](../deployment/maibot/chat-config.toml)
 
 `heuristic_memory_recall_enabled = false` 关闭 Planner 前同步生成启发式记忆印象，该入口也不再自动给请求附加这类印象。`mid_term_memory = true` 保留中期记忆，`enable_memory_query_tool = true` 保留 Planner 按需调用 `query_memory` 的能力。消息、图片、引用和历史继续按各自原有链路提供。
 
 四个机器人使用同一模拟打字速度，设置见 [共用聊天配置](../deployment/maibot/chat-config.toml)。分段完成后，每轮首条公开消息的实际补等为 `max(0, 第一段原有等待 - 本轮已耗时)`，原有等待只按第一段文字计算，本轮已耗时从接收本轮消息算到第一段准备发送。第一段原等待 3.6 秒、已处理 1 秒时再等 2.6 秒，已处理 5 秒时直接发送。后续分段和研究补充按各段原有速度计算等待，新表达进入新一轮后重新记录起点。失败或取消按实际结果记录，发送结果未知时保留其状态。
 
-需要研究时，模型可以先发已经确认且有用的公开结论，再继续查询并补充新证据；简单聊天正常回答。MaiBot 的阶段答复同样通过原生 `reply`，`reply_reference` 只提供已确认事实和本阶段回应范围。保留必要上下文、身份和知识证据，内部推理保持隐藏。
+需要研究时，模型可以先发已经确认且有用的公开结论，再继续查询并补充新证据；简单聊天正常回答。MaiBot 的阶段答复同样通过原生 `reply`，`reply_reference` 只提供已确认事实和本阶段回应范围。日常接梗和语境明确的回应直接调用一次 `reply`。缺少上文、事实证据、媒体理解或游戏状态时再调用相应工具。保留必要上下文、身份和知识证据，内部推理保持隐藏。
 
 四个账号的阶段答复指引由共用配置写入原生 `[chat.reply_style]`。`qqbot_reply_timing` 从原消息接收时起收集主人私聊的两秒连发，并补齐本账号缺失的 NapCat 连接标识，并统一处理原生首段的等待与引用。具体规则见[回复分段、等待与引用](../plugins/maibot/qqbot_reply_timing/README.md)。身份、知识及发送目标继续按各实例配置处理。
 

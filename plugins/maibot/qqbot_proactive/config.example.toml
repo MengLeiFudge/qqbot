@@ -5,8 +5,14 @@ config_version = "0.1.0"
 [proactive]
 # 仅启用在这个机器人实例；主人 QQ 从 qqbot_identity 本机配置读取。
 bot_qq = "3600812036"
-# 平时空闲自主活动与分享的 QQ 群号（小窝群，仅在本机填写）；留空时退回主人私聊。
+# 小窝群号仅在本机填写；留空时使用主人私聊空闲调度。
 activity_group_id = ""
+# 同步脚本从账号清单填充机器人 QQ，并将库路径转为本机绝对路径。
+bot_account_ids = []
+group_share_database_path = ""
+group_share_min_idle_seconds = 2700.0
+group_share_max_idle_seconds = 5400.0
+# 下列空闲、轮数及重试参数用于未填写小窝时的主人私聊。
 min_idle_seconds = 180.0
 max_idle_seconds = 300.0
 # 实际发出两轮而无人回应后，之后每轮使用 30–60 分钟长间隔。

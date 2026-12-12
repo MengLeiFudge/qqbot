@@ -110,6 +110,12 @@ def main() -> int:
                         **routing, "bot_account_ids": bot_account_ids,
                         "database_path": (ROOT / routing["database_path"]).as_posix(),
                     }}
+                elif name == "qqbot_proactive":
+                    proactive = values["proactive"]
+                    values = {**values, "proactive": {
+                        **proactive, "bot_account_ids": bot_account_ids,
+                        "group_share_database_path": (ROOT / proactive["group_share_database_path"]).as_posix(),
+                    }}
                 elif name == "org_orge-8_better-diary":
                     export = values["export"]
                     workspace = ROOT / "data" / account["target"] / "workspace"
