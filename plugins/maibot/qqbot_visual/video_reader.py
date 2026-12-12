@@ -102,7 +102,7 @@ class VideoOverview:
             return (
                 f"[视频时间轴概览已读取：{len(self.images)}张独立原图；总长{self.duration:.2f}秒；"
                 f"概览范围{self.start_seconds:.2f}–{self.end_seconds:.2f}秒]\n"
-                "以下为所列范围内的真实画面，每张图都有原视频时间。"
+                "以下为所列范围内的独立视频原帧，每张图都有原视频时间，需要展示画面时可单独发送。"
                 "先结合时间轴抽样与已有字幕理解整体，再"
                 "用同一入口指定 mode=detail、start_seconds 和 end_seconds，精读关键片段并取得音频转写状态。"
                 "不要机械地从头每十分钟顺读，不要反复索取同一概览；已有可靠结论可以先回复，再继续补关键证据。"
@@ -116,7 +116,7 @@ class VideoOverview:
             f"视频总长{self.duration:.2f}秒；本次读取范围{self.start_seconds:.2f}–"
             f"{self.end_seconds if self.end_seconds is not None else self.duration:.2f}秒；字幕来源={self.transcript}]\n"
             f"标题（资料）：{self.title}\n"
-            "下面的分镜图直接来自该视频，按图上格号与清单时间对应。请直接观察图片回答，"
+            "本会话上下文中的精读分镜只供模型观察，按图上格号与清单时间对应。请直接观察图片回答，"
             "可以引用时间点说明主体、动作、场景和文字。"
             "这是所列时间段内的离散镜头采样，快速动作可能遗漏；不能把一个片段说成整部已看完。"
             "没有字幕/转写时只说明画面，音量条不是对白，不能声称听见台词。"
