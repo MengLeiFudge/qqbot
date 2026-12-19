@@ -63,6 +63,7 @@ if ($items.Count -ne 1) {
 $item = $items[0]
 $account = [string]$item.qq
 $port = [int]$item.oneBotPort
+$webuiPort = [int]$item.napcatWebuiPort
 $markerPath = Join-Path $MarkerRoot ("{0}.ready" -f $account)
 $PauseRoot = Join-Path $DataRoot "login-pause"
 $pausePath = Join-Path $PauseRoot ("{0}.txt" -f $account)
@@ -261,7 +262,7 @@ function Get-NapCatLoginStatus {
     #>
     param([string]$LogPath)
 
-    $login = [pscustomobject]@{ State = "Unknown"; QrPath = ""; QrStamp = ""; QrCode = ""; QrIssuedAt = [DateTime]::MinValue }
+    $login = [pscustomobject]@{ State = "Unknown"; QrPath = ""; QrStamp = ""; QrCode = ""; QrIssuedAt = [DateTime]::MinValue; VerifyUrl = ""; ErrorMessage = "" }
     if (-not $LogPath -or -not (Test-Path -LiteralPath $LogPath -PathType Leaf)) {
         return $login
     }
@@ -281,14 +282,38 @@ function Get-NapCatLoginStatus {
         }
         elseif ($line -match '^\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[info\].*\u8d26\u53f7\u72b6\u6001\u53d8\u66f4\u4e3a\u5728\u7ebf\s*$') {
             $login.State = "LoggedIn"
+            $login.VerifyUrl = ""
+            $login.ErrorMessage = ""
             $qrLines.Clear()
         }
         elseif (
             $line -match '^\[NapCat\] \[WebUi\] \u81ea\u52a8.*\u767b\u5f55\u6210\u529f:' -or
+            $line -match '^\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[info\] \u5bc6\u7801\u56de\u9000\u767b\u5f55\u6210\u529f' -or
             $line -match '^\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[(debug|info)\] (\u672c\u8d26\u53f7\u6570\u636e/\u7f13\u5b58\u76ee\u5f55|\[Core\] \[Config\]|\[AdapterManager\])'
         ) {
             # QR login has no success message; these initialization stages run only after login.
             $login.State = "LoggedIn"
+            $login.VerifyUrl = ""
+            $login.ErrorMessage = ""
+            $qrLines.Clear()
+        }
+        elseif ($line -match '(\u5bc6\u7801\u56de\u9000\u9700\u8981\u9a8c\u8bc1\u7801|\u81ea\u52a8\u5bc6\u7801\u56de\u9000\u767b\u5f55\u9700\u8981\u9a8c\u8bc1\u7801|\u9700\u8981\u9a8c\u8bc1\u7801,\s*proofWaterUrl:)') {
+            $login.State = "WaitingForCaptcha"
+            if ($line -match '(https?://\S+)') {
+                $login.VerifyUrl = $Matches[1].Trim()
+            }
+            $qrLines.Clear()
+        }
+        elseif ($line -match '(\u5bc6\u7801\u56de\u9000\u9700\u8981\u65b0\u8bbe\u5907\u9a8c\u8bc1|\u81ea\u52a8\u5bc6\u7801\u56de\u9000\u767b\u5f55\u9700\u8981\u65b0\u8bbe\u5907\u9a8c\u8bc1|\u65b0\u8bbe\u5907\u9700\u8981\u626b\u7801\u9a8c\u8bc1,\s*jumpUrl:|\u5f02\u5e38\u8bbe\u5907\u9700\u8981\u9a8c\u8bc1,\s*jumpUrl:)') {
+            $login.State = "WaitingForDeviceVerify"
+            if ($line -match '(https?://\S+)') {
+                $login.VerifyUrl = $Matches[1].Trim()
+            }
+            $qrLines.Clear()
+        }
+        elseif ($line -match '(\u5bc6\u7801\u56de\u9000\u767b\u5f55\u5931\u8d25|\u81ea\u52a8\u5bc6\u7801\u56de\u9000\u767b\u5f55\u5931\u8d25|\u5bc6\u7801\u56de\u9000\u767b\u5f55\u5f02\u5e38|\u81ea\u52a8\u5bc6\u7801\u56de\u9000\u767b\u5f55\u5f02\u5e38)') {
+            $login.State = "PasswordLoginFailed"
+            $login.ErrorMessage = $line.Trim()
             $qrLines.Clear()
         }
         elseif ($line -match '^\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[warn\] \u8bf7\u626b\u63cf') {
@@ -355,6 +380,8 @@ function Wait-AccountReady {
 
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $waitingForQr = $false
+    $waitingForVerify = $false
+    $lastVerifyNotice = ""
     $qrStamp = ""
     $qrAttempts = 0
     $lastState = "Unknown"
@@ -412,20 +439,46 @@ function Wait-AccountReady {
                 }
             }
         }
+        elseif ($login.State -in @("WaitingForCaptcha", "WaitingForDeviceVerify")) {
+            if (-not $waitingForVerify) {
+                $waitingForVerify = $true
+                if (Test-Path -LiteralPath $markerPath) {
+                    Remove-Item -LiteralPath $markerPath -Force
+                }
+            }
+            $verifyNotice = "{0}|{1}" -f $login.State, $login.VerifyUrl
+            if ($verifyNotice -ne $lastVerifyNotice) {
+                $lastVerifyNotice = $verifyNotice
+                $webuiUrl = if ($webuiPort -gt 0) { "http://127.0.0.1:$webuiPort/webui" } else { "http://127.0.0.1:6099/webui" }
+                $verifyKind = if ($login.State -eq "WaitingForCaptcha") { "滑块验证码" } else { "新设备/异常设备验证" }
+                Write-Host "[NapCat] $($item.label) ($account) 密码登录需要完成${verifyKind}，超时计时已暂停。"
+                Write-Host "[NapCat] 请在浏览器打开该账号的 NapCat WebUI 完成验证：$webuiUrl"
+                if ($login.VerifyUrl) {
+                    Write-Host "[NapCat] NapCat 返回的验证链接：$($login.VerifyUrl)"
+                }
+                Write-Host "[NapCat] 验证完成后本窗口会自动继续启动，无需关闭。"
+            }
+        }
         elseif ($login.State -eq "RefreshingQr" -and $lastState -ne $login.State) {
             Write-Host "[NapCat] $($item.label) 的二维码已过期，正在等待新码；请以接下来显示的二维码为准。"
         }
-        elseif ($login.State -eq "LoggedIn" -and $waitingForQr) {
+        elseif ($login.State -eq "LoggedIn" -and ($waitingForQr -or $waitingForVerify)) {
             $waitingForQr = $false
+            $waitingForVerify = $false
+            $lastVerifyNotice = ""
             $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
             Write-Host "[NapCat] $($item.label) logged in; waiting for OneBot port $port."
         }
+        elseif ($login.State -eq "PasswordLoginFailed" -and $lastState -ne $login.State) {
+            Write-Host "[NapCat] $($item.label) ($account) 密码登录失败：$($login.ErrorMessage)"
+            Write-Host "[NapCat] 请核对 napcat/data/login-passwords.json 中的密码配置；若 NapCat 生成兜底二维码，仍只显示 $MaxQrAttempts 张。日志：$LogPath"
+        }
         elseif ($login.State -eq "QuickLoginFailed" -and $lastState -ne $login.State) {
-            Write-Host "[NapCat] $($item.label) quick login failed; waiting for NapCat to issue a QR code."
+            Write-Host "[NapCat] $($item.label) quick login failed; waiting for password login or QR code."
         }
         $lastState = $login.State
-        if (-not $waitingForQr -and [DateTime]::UtcNow -ge $deadline) {
-            throw "NapCat account $account did not become ready within $TimeoutSeconds seconds, excluding QR login. Last login state: $lastState. The runtime was not stopped. Logs: $LogRoot"
+        if (-not $waitingForQr -and -not $waitingForVerify -and [DateTime]::UtcNow -ge $deadline) {
+            throw "NapCat account $account did not become ready within $TimeoutSeconds seconds, excluding interactive login/verification. Last login state: $lastState. The runtime was not stopped. Logs: $LogRoot"
         }
         Start-Sleep -Seconds 1
     }

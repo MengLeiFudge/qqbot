@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 from collections import OrderedDict
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -19,6 +20,13 @@ from .storage import DspIndex
 _OWNER_QQ = "1443944862"
 _CACHE_TTL = 3600
 _CACHE_LIMIT = 128
+_BIND_RETRY_DELAYS: tuple[float, ...] = (0.5, 1.0, 1.5, 2.0)
+_RETRYABLE_BIND_ERRNOS = frozenset({errno.EACCES, errno.EADDRINUSE})
+_RETRYABLE_BIND_WINERRORS = frozenset({10013, 10048})
+
+
+def _is_retryable_bind_error(exc: OSError) -> bool:
+    return exc.errno in _RETRYABLE_BIND_ERRNOS or getattr(exc, "winerror", None) in _RETRYABLE_BIND_WINERRORS
 
 
 class PluginSection(PluginConfigBase):
@@ -94,7 +102,23 @@ class QQBotDspIndexPlugin(MaiBotPlugin):
         self._runner = web.AppRunner(app, access_log=None)
         try:
             await self._runner.setup()
-            await web.TCPSite(self._runner, "127.0.0.1", 8081).start()
+            for attempt in range(len(_BIND_RETRY_DELAYS) + 1):
+                site = web.TCPSite(self._runner, "127.0.0.1", 8081)
+                try:
+                    await site.start()
+                    break
+                except OSError as exc:
+                    if attempt >= len(_BIND_RETRY_DELAYS) or not _is_retryable_bind_error(exc):
+                        raise
+                    delay = _BIND_RETRY_DELAYS[attempt]
+                    self.ctx.logger.warning(
+                        "共享 DSP 检索端口 127.0.0.1:8081 绑定失败(%s)，%.1fs 后重试 (%d/%d)",
+                        exc,
+                        delay,
+                        attempt + 1,
+                        len(_BIND_RETRY_DELAYS),
+                    )
+                    await asyncio.sleep(delay)
         except BaseException:
             await self.on_unload()
             raise

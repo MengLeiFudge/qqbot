@@ -56,6 +56,13 @@ $startup = $startupJson | ConvertFrom-Json
 $BotLabel = [string]$startup.nickname
 $WebUiPort = [int]$startup.webui_port
 $WebUiUrl = "http://127.0.0.1:$WebUiPort/"
+$LocalServices = @($startup.local_services | Where-Object { $null -ne $_ })
+$LocalServicesSummary = if ($LocalServices.Count -gt 0) {
+    " Services: " + (($LocalServices | ForEach-Object { "$($_.name)=$($_.url)" }) -join ", ") + "."
+}
+else {
+    ""
+}
 
 function Test-WebUiReady {
     try {
@@ -67,13 +74,47 @@ function Test-WebUiReady {
     }
 }
 
+function Test-LocalServiceReady {
+    param([object]$Service)
+
+    try {
+        $response = Invoke-WebRequest -Uri ([string]$Service.url) -UseBasicParsing -TimeoutSec 2
+        if ($response.StatusCode -ne 200) {
+            return $false
+        }
+        if ($Service.require_ok) {
+            $payload = $response.Content | ConvertFrom-Json
+            return $payload.ok -eq $true
+        }
+        return $true
+    }
+    catch {
+        return $false
+    }
+}
+
 <#
 .SYNOPSIS
-检查本机是否已有进程监听 MaiBot WebUI 端口；查询失败时向调用方传播异常。
+检查本机是否已有进程监听 MaiBot WebUI 或该实例独占本机服务端口；查询失败时向调用方传播异常。
 #>
 function Test-WebUiPortInUse {
     $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
     return $listeners.Port -contains $WebUiPort
+}
+
+function Test-OwnedPortsInUse {
+    $ports = [System.Collections.Generic.List[int]]::new()
+    [void]$ports.Add($WebUiPort)
+    foreach ($service in $LocalServices) {
+        [void]$ports.Add([int]$service.port)
+    }
+    $activePorts = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port
+    foreach ($port in $ports) {
+        if ($activePorts -contains $port) {
+            return $true
+        }
+    }
+    return $false
 }
 
 function Get-OwnedProcess {
@@ -97,6 +138,36 @@ function Get-OwnedProcess {
     return $process
 }
 
+function Wait-LocalServicesReady {
+    param(
+        [System.Diagnostics.Process]$StartedProcess,
+        [DateTime]$Deadline
+    )
+
+    if ($LocalServices.Count -eq 0) {
+        return
+    }
+    # 扩展插件在 WebUI 之前加载；WebUI 就绪后最多补等 15 秒，快速暴露端口绑定失败。
+    $serviceDeadline = [DateTime]::UtcNow.AddSeconds(15)
+    if ($Deadline -lt $serviceDeadline) {
+        $serviceDeadline = $Deadline
+    }
+    while ($true) {
+        if ($null -ne $StartedProcess -and $StartedProcess.HasExited) {
+            throw "MaiBot exited early with code $($StartedProcess.ExitCode). Logs: $StdoutLog ; $StderrLog"
+        }
+        $missing = @($LocalServices | Where-Object { -not (Test-LocalServiceReady -Service $_) })
+        if ($missing.Count -eq 0) {
+            return
+        }
+        if ([DateTime]::UtcNow -ge $serviceDeadline) {
+            $summary = ($missing | ForEach-Object { "$($_.name) ($($_.url))" }) -join ", "
+            throw "MaiBot local service(s) did not become ready: $summary. Logs: $StdoutLog ; $StderrLog"
+        }
+        Start-Sleep -Seconds 1
+    }
+}
+
 function Wait-WebUiReady {
     param([System.Diagnostics.Process]$StartedProcess)
 
@@ -106,6 +177,7 @@ function Wait-WebUiReady {
             throw "MaiBot exited early with code $($StartedProcess.ExitCode). Logs: $StdoutLog ; $StderrLog"
         }
         if (Test-WebUiReady) {
+            Wait-LocalServicesReady -StartedProcess $StartedProcess -Deadline $deadline
             return
         }
         Start-Sleep -Seconds 1
@@ -140,7 +212,7 @@ if (($ForceRestart -or $StopOnly) -and $null -ne $ownedProcess) {
     $releaseDeadline = [DateTime]::UtcNow.AddSeconds(15)
     do {
         $remainingProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $($ownedProcess.ProcessId)" -OperationTimeoutSec 5 -ErrorAction SilentlyContinue
-        $portInUse = Test-WebUiPortInUse
+        $portInUse = Test-OwnedPortsInUse
         if ($null -eq $remainingProcess -and -not $portInUse) {
             break
         }
@@ -148,7 +220,7 @@ if (($ForceRestart -or $StopOnly) -and $null -ne $ownedProcess) {
     } while ([DateTime]::UtcNow -lt $releaseDeadline)
 
     if ($null -ne $remainingProcess -or $portInUse) {
-        throw "MaiBot process tree or WebUI port $WebUiPort was not released within 15 seconds."
+        throw "MaiBot process tree or owned ports (WebUI $WebUiPort / local services) were not released within 15 seconds."
     }
     Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue
     $ownedProcess = $null
@@ -164,7 +236,7 @@ if ($StopOnly) {
 
 if ($null -ne $ownedProcess) {
     Wait-WebUiReady
-    Write-Host "$BotLabel MaiBot is already running. PID: $($ownedProcess.ProcessId). WebUI: $WebUiUrl. Logs: $StdoutLog ; $StderrLog. Elapsed: $([Math]::Round($launchTimer.Elapsed.TotalSeconds, 1))s."
+    Write-Host "$BotLabel MaiBot is already running. PID: $($ownedProcess.ProcessId). WebUI: $WebUiUrl.$LocalServicesSummary Logs: $StdoutLog ; $StderrLog. Elapsed: $([Math]::Round($launchTimer.Elapsed.TotalSeconds, 1))s."
     return
 }
 
@@ -220,7 +292,7 @@ try {
 
     Write-Host "Started $BotLabel MaiBot background root. PID: $($createResult.ProcessId). Waiting for WebUI..."
     Wait-WebUiReady -StartedProcess $startedProcess
-    Write-Host "$BotLabel MaiBot is ready. PID: $($createResult.ProcessId). WebUI: $WebUiUrl. Logs: $StdoutLog ; $StderrLog. Elapsed: $([Math]::Round($launchTimer.Elapsed.TotalSeconds, 1))s."
+    Write-Host "$BotLabel MaiBot is ready. PID: $($createResult.ProcessId). WebUI: $WebUiUrl.$LocalServicesSummary Logs: $StdoutLog ; $StderrLog. Elapsed: $([Math]::Round($launchTimer.Elapsed.TotalSeconds, 1))s."
 }
 catch {
     if (Test-Path -LiteralPath $PidFile) {

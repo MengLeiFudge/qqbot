@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
@@ -19,6 +20,9 @@ _PUBLISH_PATH = "/admin/api/artifacts/publish-local"
 _HEALTH_PATH = "/healthz"
 _LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 _LOOPBACK_REMOTES = {"127.0.0.1", "::1", "localhost"}
+_BIND_RETRY_DELAYS: tuple[float, ...] = (0.5, 1.0, 1.5, 2.0)
+_RETRYABLE_BIND_ERRNOS = frozenset({errno.EACCES, errno.EADDRINUSE})
+_RETRYABLE_BIND_WINERRORS = frozenset({10013, 10048})
 
 
 class PluginSection(PluginConfigBase):
@@ -149,12 +153,33 @@ class QQBotArtifactPlugin(MaiBotPlugin):
         app.router.add_post("/admin/api/artifacts/group-folders", self._group_folders)
         runner = web.AppRunner(app)
         await runner.setup()
-        site = web.TCPSite(runner, host, self.config.listener.port)
+        port = self.config.listener.port
+        site: web.TCPSite | None = None
         try:
-            await site.start()
-        except Exception:
+            for attempt in range(len(_BIND_RETRY_DELAYS) + 1):
+                candidate = web.TCPSite(runner, host, port)
+                try:
+                    await candidate.start()
+                    site = candidate
+                    break
+                except OSError as exc:
+                    if attempt >= len(_BIND_RETRY_DELAYS) or not _is_retryable_bind_error(exc):
+                        raise
+                    delay = _BIND_RETRY_DELAYS[attempt]
+                    self.ctx.logger.warning(
+                        "QQBot 本地产物发布端口 %s:%s 绑定失败(%s)，%.1fs 后重试 (%d/%d)",
+                        host,
+                        port,
+                        exc,
+                        delay,
+                        attempt + 1,
+                        len(_BIND_RETRY_DELAYS),
+                    )
+                    await asyncio.sleep(delay)
+        except BaseException:
             await runner.cleanup()
             self._publisher = None
+            self._mod_publisher = None
             raise
         self._runner = runner
         self._site = site
@@ -379,6 +404,10 @@ class QQBotArtifactPlugin(MaiBotPlugin):
         if not path:
             raise RuntimeError("QQBot 公共插件没有返回业务数据根")
         return Path(path).resolve()
+
+
+def _is_retryable_bind_error(exc: OSError) -> bool:
+    return exc.errno in _RETRYABLE_BIND_ERRNOS or getattr(exc, "winerror", None) in _RETRYABLE_BIND_WINERRORS
 
 
 def _is_loopback_request(request: web.Request) -> bool:
