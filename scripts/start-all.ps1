@@ -335,20 +335,33 @@ try {
                 throw "Account NapCat startup failed: $($launchFailures -join '; ')."
             }
 
-            Write-Host "[qqbot] 阶段 2/2：并发启动全部 $($accounts.Count) 台 MaiBot 并等待连接就绪。"
-            $frameworkWorkers = [System.Collections.Generic.List[object]]::new()
+            Write-Host "[qqbot] 阶段 2/2：按账号顺序错峰启动 MaiBot 并等待连接就绪。"
+            # MaiBot 启动后立即清理图片，之后从每次完成时起计时。只为新启动的实例留出清理时间。
+            $cleanupSpacingSeconds = 75
+            $nextStart = [DateTime]::MinValue
             foreach ($account in $accounts) {
+                $root = Join-Path $WorkspaceRoot ([string]$account.framework.root)
+                $pidFile = Join-Path $root '.runtime\maibot.pid'
+                $previous = if (Test-Path -LiteralPath $pidFile) { (Get-Item -LiteralPath $pidFile).LastWriteTimeUtc }
                 try {
+                    $remaining = ($nextStart - [DateTime]::UtcNow).TotalMilliseconds
+                    if ($remaining -gt 0) {
+                        Start-Sleep -Milliseconds ([int][Math]::Ceiling($remaining))
+                    }
                     $worker = Start-AccountWorker -Account $account -WorkerPhase "framework" -Hidden
-                    $frameworkWorkers.Add($worker)
+                    Wait-AccountWorkers -Workers @($worker)
                 }
                 catch {
                     [void]$launchFailures.Add("$($account.label): $($_.Exception.Message)")
                     Write-Host "[qqbot] 无法启动 $($account.label) 的框架任务：$($_.Exception.Message)" -ForegroundColor Red
+                    if ($ForceRestart) { break }
                 }
-            }
-            if ($frameworkWorkers.Count -gt 0) {
-                Wait-AccountWorkers -Workers @($frameworkWorkers)
+                if (Test-Path -LiteralPath $pidFile) {
+                    $started = (Get-Item -LiteralPath $pidFile).LastWriteTimeUtc
+                    if ($started -ne $previous) {
+                        $nextStart = $started.AddSeconds($cleanupSpacingSeconds)
+                    }
+                }
             }
             if ($launchFailures.Count -gt 0) {
                 throw "Account framework startup failed: $($launchFailures -join '; ')."

@@ -269,7 +269,8 @@ try {
     $startupClass = Get-CimClass -ClassName Win32_ProcessStartup -OperationTimeoutSec 5
     $startup = New-CimInstance -CimClass $startupClass -ClientOnly -Property @{
         ShowWindow = [uint16]0
-        CreateFlags = [uint32]0x00000010
+        # WMI 单独接收优先级，保留隐藏窗口并让后台计算给桌面让路。
+        PriorityClass = [uint32]0x4000
         EnvironmentVariables = [string[]]$environmentVariables
     }
     $createResult = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{

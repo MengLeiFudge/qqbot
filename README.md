@@ -32,7 +32,7 @@ Set-Location qqbot
 | 蓝铃 | [start-lanling.bat](scripts/start-lanling.bat) |
 | 风铃 | [start-fengling.bat](scripts/start-fengling.bat) |
 
-单台先确认 NapCat 登录，在线时直接复用，再重启该台 MaiBot。全量按清单顺序逐个确认 NapCat，全部就绪后并行重启 MaiBot。登录或启动窗口在就绪后自动收起。启动失败时查看 `logs/startup/`。已有依赖环境时可传 `-SkipInstall`。
+单台先确认 NapCat 登录，在线时直接复用，再重启该台 MaiBot。全量启动先按清单顺序逐个确认 NapCat，再逐台重启 MaiBot。相邻两台的新进程至少间隔 75 秒启动，错开首轮图片缓存清理。等待期间，排在后面的旧实例继续在线。登录或启动窗口在就绪后自动收起。启动失败时查看 `logs/startup/`。已有依赖环境时可传 `-SkipInstall`。
 
 ## 日常维护
 
