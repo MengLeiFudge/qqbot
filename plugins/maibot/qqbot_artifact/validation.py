@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
 from typing import Any
 
-from .models import ArtifactFile, ArtifactRequestError, PublishContext, PublishRequest
+from .models import ArtifactFile, ArtifactRequestError, PublishRequest
+from .notices import find_repository, latest_notice
 
 
 _WINDOWS_PATH_RE = re.compile(r"^([A-Za-z]):[\\/](.*)$")
@@ -52,30 +54,64 @@ def validate_publish_request(
     timestamp = str(payload.get("timestamp") or "").strip()
     if timestamp:
         _validate_timestamp(timestamp, publish_max_age_seconds, now=now)
-    branch = str(payload.get("branch") or "").strip()[:255]
-    commit_hash = str(payload.get("commit_hash") or "").strip()[:64]
-    commit_detail = str(payload.get("commit_detail") or "").strip()
-    if len(commit_detail) > 10000:
-        raise ArtifactRequestError("Publish commit detail is too long.")
+    items = []
+    for entry in files_payload:
+        if isinstance(entry, str):
+            entry = {"path": entry}
+        if not isinstance(entry, dict):
+            raise ArtifactRequestError("Invalid artifact file payload.")
+        items.append(entry)
 
-    files = tuple(_validate_artifact_file(item, max_artifact_bytes=max_artifact_bytes) for item in files_payload)
-    return PublishRequest(
-        files=files,
-        context=PublishContext(
-            project_id=str(payload.get("project_id") or "").strip()[:255],
-            branch=branch,
-            commit_hash=commit_hash,
-            commit_subject=str(payload.get("commit_subject") or "").strip()[:1000],
-            commit_detail=commit_detail,
-        ),
-    )
+    message = _message(payload.get("message"))
+    if not message:
+        # 兼容旧客户端的文件级 message，但一批只能有一份自定义说明。
+        messages = {_message(item.get("message")) for item in items} - {""}
+        if len(messages) > 1:
+            raise ArtifactRequestError("同批文件只能指定一份自定义说明。")
+        message = next(iter(messages), "")
+
+    defaults = {k: payload[k] for k in ("group_id", "targets", "folder_id") if k in payload}
+    notices: dict[Path, str] = {}
+    destinations: set[tuple[int, str, str]] = set()
+    files = []
+    for item in items:
+        if defaults and {"group_id", "targets", "folder_id"}.intersection(item):
+            raise ArtifactRequestError("请在批次或文件中指定目标，避免重复或冲突。")
+        settings = {**defaults, **item}
+        if not {"group_id", "targets"}.intersection(settings):
+            raise ArtifactRequestError("请显式指定目标群号。")
+        if (defaults or "group_id" in settings) and not str(settings.get("folder_id", "")).strip():
+            raise ArtifactRequestError("请显式指定文件夹，群根目录填 /。")
+        path = normalize_local_path(str(item.get("path") or ""))
+        artifact = _validate_artifact_file(settings, path=path, max_artifact_bytes=max_artifact_bytes)
+        for group in artifact.targets:
+            destination = (group, artifact.folder_id, artifact.name)
+            if destination in destinations:
+                raise ArtifactRequestError("同一群目录的上传文件名重复。")
+            destinations.add(destination)
+        repo = None if message else find_repository(path)
+        if repo is not None and repo not in notices:
+            notices[repo] = _message(latest_notice(repo))
+        files.append(replace(artifact, message=message if repo is None else notices[repo], repository=repo))
+    return PublishRequest(files=tuple(files))
 
 
-def _validate_artifact_file(payload: Any, *, max_artifact_bytes: int) -> ArtifactFile:
-    if not isinstance(payload, dict):
-        raise ArtifactRequestError("Invalid artifact file payload.")
-    targets = _positive_group_ids(payload.get("targets"))
-    path = normalize_local_path(str(payload.get("path") or ""))
+def _message(value: object) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str) or len(value) > 4000 or "\ufffd" in value or "\x00" in value:
+        raise ArtifactRequestError("请提供有效的 UTF-8 发布说明，最多 4000 字。")
+    try:
+        value.encode("utf-8")
+    except UnicodeError as exc:
+        raise ArtifactRequestError("发布说明含无效 Unicode 字符。") from exc
+    return value.strip()
+
+
+def _validate_artifact_file(payload: dict[str, Any], *, path: Path, max_artifact_bytes: int) -> ArtifactFile:
+    if "group_id" in payload and "targets" in payload:
+        raise ArtifactRequestError("请只指定 group_id 或 targets 之一。")
+    targets = _positive_group_ids(payload.get("targets", [payload.get("group_id")]))
     suffix = path.suffix.lower()
     if suffix not in _ARCHIVE_SUFFIXES:
         raise ArtifactRequestError("Only zip and APK artifacts can be uploaded.")
@@ -95,9 +131,6 @@ def _validate_artifact_file(payload: Any, *, max_artifact_bytes: int) -> Artifac
         raise ArtifactRequestError("Invalid artifact upload name.")
     expected_sha256 = _optional_sha256(payload.get("sha256"), "sha256")
     content_sha256 = _optional_sha256(payload.get("content_sha256"), "content_sha256")
-    message = str(payload.get("message") or "").strip()
-    if len(message) > 4000:
-        raise ArtifactRequestError("Artifact message is too long.")
     folder_id = payload.get("folder_id", "")
     if not isinstance(folder_id, str) or len(folder_id) > 256 or any(ord(char) < 32 for char in folder_id):
         raise ArtifactRequestError("Artifact folder_id must be a QQ folder id string.")
@@ -110,7 +143,6 @@ def _validate_artifact_file(payload: Any, *, max_artifact_bytes: int) -> Artifac
         targets=targets,
         sha256=expected_sha256,
         content_sha256=content_sha256,
-        message=message,
         folder_id=folder_id,
     )
 

@@ -16,7 +16,6 @@ from .models import (
     ArtifactFile,
     ArtifactRequestError,
     PublicationState,
-    PublishContext,
     PublishRequest,
     PublishResult,
 )
@@ -44,7 +43,7 @@ class _VerifiedArtifact:
 @dataclass(slots=True)
 class _PendingNotice:
     reply_message_id: str = ""
-    file_message: str = ""
+    messages: dict[str, None] = field(default_factory=dict)
     # 文件名、内容哈希和目录共同定位待补发通知的状态。
     states: list[tuple[str, str, str]] = field(default_factory=list)
 
@@ -73,7 +72,7 @@ class ArtifactPublisher:
                 timeout_seconds=self._limits.lock_timeout_seconds,
             ):
                 verified = [await self._verify_artifact(item) for item in request.files]
-                return await self._publish_verified(verified, request.context)
+                return await self._publish_verified(verified)
 
     async def _verify_artifact(self, artifact: ArtifactFile) -> _VerifiedArtifact:
         sha256_task = asyncio.to_thread(calculate_sha256, artifact.path)
@@ -105,10 +104,10 @@ class ArtifactPublisher:
     async def _publish_verified(
         self,
         verified_artifacts: list[_VerifiedArtifact],
-        context: PublishContext,
     ) -> PublishResult:
         result = PublishResult()
-        notices: dict[int, _PendingNotice] = {}
+        # 自定义说明的仓库键为空，整批按群合并。自动说明按工作树区分，即使提交文案相同也分别引用文件。
+        notices: dict[tuple[int, Path | None], _PendingNotice] = {}
         # 在任何删除、上传前确认本次请求的所有显式文件夹均属于目标群。
         destinations = {
             (group, item.artifact.folder_id)
@@ -126,6 +125,7 @@ class ArtifactPublisher:
                 raise ArtifactRequestError(f"群 {group_id} 中不存在可访问的文件夹 {folder_id}。")
         for verified in verified_artifacts:
             file_reference = ""
+            repository = verified.artifact.repository
             for group_id in verified.artifact.targets:
                 folder_id = verified.artifact.folder_id
                 previous = self._state.load(group_id, verified.artifact.name, folder_id=folder_id)
@@ -141,9 +141,16 @@ class ArtifactPublisher:
                         }
                     )
                     if not previous.notice_sent:
-                        notice = notices.setdefault(group_id, _PendingNotice())
+                        # 旧状态没有保存原说明；新状态补发时沿用上传时的提交，避免 HEAD 漂移。
+                        text = verified.artifact.message
+                        if repository is not None:
+                            text = previous.pending_text or text
+                        if not text:
+                            self._state.mark_notice_sent(group_id, verified.artifact.name, verified.content_sha256, folder_id=folder_id)
+                            continue
+                        notice = notices.setdefault((group_id, repository), _PendingNotice())
                         notice.reply_message_id = previous.reply_message_id
-                        notice.file_message = verified.artifact.message
+                        notice.messages[text] = None
                         notice.states.append((verified.artifact.name, verified.content_sha256, folder_id))
                     continue
 
@@ -170,14 +177,15 @@ class ArtifactPublisher:
                     "上传群文件",
                 )
                 reply_message_id = _extract_message_id(upload_payload)
-                if not reply_message_id:
+                text = verified.artifact.message
+                if text and not reply_message_id:
                     file_id = _first_text(upload_payload, "file_id") if isinstance(upload_payload, Mapping) else ""
                     if not file_id:
                         raise ArtifactRequestError("文件已上传，但协议端未返回可定位引用的文件ID。", status=502)
                     reply_message_id = await self._find_uploaded_file_message_id(
                         group_id, verified.artifact.name, file_id=file_id,
                     )
-                if not reply_message_id:
+                if text and not reply_message_id:
                     raise ArtifactRequestError("文件已上传，但未找到对应的文件消息；发布说明未发送。", status=502)
                 self._state.save(
                     group_id,
@@ -185,14 +193,16 @@ class ArtifactPublisher:
                         name=verified.artifact.name,
                         content_sha256=verified.content_sha256,
                         reply_message_id=reply_message_id,
-                        notice_sent=False,
+                        notice_sent=not text,
+                        pending_text=text,
                         folder_id=folder_id,
                     ),
                 )
-                notice = notices.setdefault(group_id, _PendingNotice())
-                notice.reply_message_id = reply_message_id
-                notice.file_message = verified.artifact.message
-                notice.states.append((verified.artifact.name, verified.content_sha256, folder_id))
+                if text:
+                    notice = notices.setdefault((group_id, repository), _PendingNotice())
+                    notice.reply_message_id = reply_message_id
+                    notice.messages[text] = None
+                    notice.states.append((verified.artifact.name, verified.content_sha256, folder_id))
                 result.uploaded.append(
                     {
                         "group_id": group_id,
@@ -204,8 +214,8 @@ class ArtifactPublisher:
                     }
                 )
 
-        for group_id, notice in notices.items():
-            await self._send_notice(group_id, context, notice)
+        for (group_id, _), notice in notices.items():
+            await self._send_notice(group_id, notice)
             for file_name, content_sha256, folder_id in notice.states:
                 self._state.mark_notice_sent(group_id, file_name, content_sha256, folder_id=folder_id)
         return result
@@ -259,10 +269,10 @@ class ArtifactPublisher:
                 await asyncio.sleep(0.3)
         return ""
 
-    async def _send_notice(self, group_id: int, context: PublishContext, notice: _PendingNotice) -> None:
+    async def _send_notice(self, group_id: int, notice: _PendingNotice) -> None:
         if not notice.reply_message_id:
             raise ArtifactRequestError("缺少文件消息引用，发布说明未发送。", status=502)
-        text = build_publish_notice(context, notice.file_message)
+        text = "\n\n".join(notice.messages)
         message: list[dict[str, object]] = []
         if notice.reply_message_id:
             message.append({"type": "reply", "data": {"id": notice.reply_message_id}})
@@ -281,22 +291,6 @@ class ArtifactPublisher:
         ):
             return payload.get("data")
         return payload
-
-
-def build_publish_notice(context: PublishContext, file_message: str = "") -> str:
-    """按分支、短提交号、标题和逐条编号的正文生成发布说明。"""
-    headline = f"{context.branch.strip()} {context.commit_hash.strip()[:7]}".strip() or "本次构建"
-    lines = [headline]
-    subject = context.commit_subject.strip()
-    if subject:
-        lines.append(subject)
-    detail = file_message.strip() or context.commit_detail.strip()
-    changes = [
-        re.sub(r"^(?:[-*]\s*|\d+[.)、]\s*)", "", line.strip()).strip()
-        for line in detail.splitlines() if line.strip()
-    ]
-    lines.extend(f"{index}.{change}" for index, change in enumerate(filter(None, changes), 1))
-    return "\n".join(lines)
 
 
 def _build_verified_file_reference(path: Path, expected_sha256: str) -> str:

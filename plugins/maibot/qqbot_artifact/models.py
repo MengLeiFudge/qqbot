@@ -14,19 +14,9 @@ class ArtifactFile:
     sha256: str = ""
     content_sha256: str = ""
     message: str = ""
+    repository: Path | None = None
     # 空字符串表示群文件根目录，其余值为 QQ 返回的文件夹 ID。
     folder_id: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class PublishContext:
-    """Git metadata attached to one publication request."""
-
-    project_id: str
-    branch: str
-    commit_hash: str
-    commit_subject: str = ""
-    commit_detail: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,7 +24,6 @@ class PublishRequest:
     """Validated publication request."""
 
     files: tuple[ArtifactFile, ...]
-    context: PublishContext
 
 
 @dataclass(slots=True)
@@ -54,6 +43,7 @@ class PublicationState:
     content_sha256: str
     reply_message_id: str = ""
     notice_sent: bool = True
+    pending_text: str = ""
     # 与群号和文件名共同确定发布状态的归属目录。
     folder_id: str = ""
 

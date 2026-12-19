@@ -11,13 +11,24 @@ MaiBot 插件，为本机发布产物到 QQ 群提供接口：
 
 接口只监听回环地址。`listener.account_self_id` 与 `listener.owner_self_id` 相同时才启动，从而让多 MaiBot 实例中只有指定账号占用 8080。端口被占用或监听失败会让插件加载失败，不会把失败误报为 ready。
 
-`publish-local` 接收至少一个实际可读的本机 `.zip` 或 `.apk` 文件，每个文件都要指定至少一个有效目标群。文件可以来自任意本机目录，支持 Windows `D:/...` 和 WSL `/mnt/d/...` 路径写法。分支、提交号和说明是可选的发布文案；提供 `timestamp` 时须为有效且近期的 ISO 时间戳。旧配置中的 `publishing.allowed_roots` 仅为兼容保留。服务端独立计算文件 SHA-256；普通 zip 另计算忽略时间戳的展开内容 SHA-256，APK 使用文件 SHA-256 作为去重键，避免对大型安装包重复展开读取。客户端 `sha256` / `content_sha256` 只作一致性校验。
+## 正式命令
 
-所有文件都通过校验后，服务在共享 `local_artifacts/.publish.lock` 上串行发布。内容 hash 与服务端状态一致时不删除、不上传、不发重复通知；新内容先完成最终文件哈希复核，再只删除同名且 uploader 等于当前 bot 的旧群文件。Windows 盘符路径直接交给 NapCat，WSL 下的 `/mnt/<drive>` 路径先转换为 Windows 盘符路径。其余可读路径通过 `base64://` 传递。最后每群只发送一条发布说明。上传成功但说明失败时保存 `notice_sent=false`，相同请求重试只补说明而不重复上传。状态继续兼容旧 `local_artifacts/<group>/<name-hash>.json`。
+在 qqbot 仓库根目录执行一次 `uv tool install ./tools/qqbot-cli` 注册 `qqbot`。命令使用云栖的本机服务，从任意目录调用。业务项目只负责生成 ZIP 或 APK，统一使用正式命令，禁止自行编写上传脚本。
 
-发布说明引用上传文件，并依次显示「分支 短提交号」、提交标题和逐条编号的正文，行间不加空行。分支和提交号都留空时显示「本次构建」。正文取文件 `message`，为空时取 `commit_detail`；忽略空行并统一列表编号，保留原有顺序和内容。
+```powershell
+qqbot publish A.zip B.zip --group 123456789 --folder "测试包"
+qqbot publish app.apk --group 123456789 --folder / --message "本次更新说明"
+```
 
-文件条目可选 `folder_id` 字符串，省略、空白或 `/` 表示最外层，其余值为该群已有文件夹 ID。ID 可从 `get_group_root_files` 响应的 `folders[].folder_id` 取得；不同群的目录 ID 不通用，向不同目录发布时分别填写文件条目。插件在任何删除或上传前确认目标文件夹存在；错误时失败，不自动创建或回退根目录。上传和同名旧文件清理只作用于选定目录，切换目录不会搬迁或删除原目录文件。
+每次必须明确填写一次 `--group` 和 `--folder`。文件夹接受已有名称、ID 或 `/`（群根目录）。空值、重名或查无目录都会停止。命令只查询已有目录，不创建目录，也不推断群号。按群号、目录 ID、文件名及 SHA-256 核对回执。请求超时后先检查群文件和通知。
+
+`publish-local` 接收 `files`（非空路径列表或文件对象列表）、`group_id`、`folder_id` 和可选 `message`。文件支持 Windows 和 WSL 路径。保留旧客户端逐文件 `targets` 的请求格式；批次目标与文件目标互斥。服务端独立计算文件和内容哈希，校验传入的哈希及可选时间戳。
+
+所有文件都通过校验后，服务在共享 `local_artifacts/.publish.lock` 上串行发布。内容 hash 与服务端状态一致时不删除、不上传、不发重复通知；新内容先完成最终文件哈希复核，再只删除同名且 uploader 等于当前 bot 的旧群文件。Windows 盘符路径直接交给 NapCat，WSL 下的 `/mnt/<drive>` 路径先转换为 Windows 盘符路径。其余可读路径通过 `base64://` 传递。全部文件处理完成后统一发送说明。上传成功但说明失败时保存 `notice_sent=false`，相同请求重试只补说明而不重复上传。状态继续兼容旧 `local_artifacts/<group>/<name-hash>.json`。
+
+`--message` 非空时，每个目标群只发一次自定义内容。旧客户端的文件 `message` 也按整批处理，多份不同说明会被拒绝。未指定说明时，服务从文件所在目录向上寻找 `.git`，按群和工作树分组，每组引用一个文件、发送一条消息。各仓库分别读取本地最新提交，按 UTF-8 解码，显示分支、短提交号、标题和编号正文。客户端的 `commit_subject`、`commit_detail` 等 Git 字段不再作为文案来源。仓库读取异常时上传前报错；非仓库文件只上传。内容未变且没有待补通知时保持静默。
+
+旧版 `targets` 文件条目可选 `folder_id` 字符串，省略、空白或 `/` 表示最外层，其余值为该群已有文件夹 ID。ID 可从 `get_group_root_files` 响应的 `folders[].folder_id` 取得；不同群的目录 ID 不通用，向不同目录发布时分别填写文件条目。插件在任何删除或上传前确认目标文件夹存在；错误时失败，不自动创建或回退根目录。上传和同名旧文件清理只作用于选定目录，切换目录不会搬迁或删除原目录文件。
 
 服务端状态按群、目录和文件名隔离；根目录继续兼容旧路径，子目录增加 `folders/<folder-id-hash>/`。通知待发状态也携带目录，补发通知不会写入其他目录缓存。响应的 `uploaded`、`deleted`、`skipped` 均包含 `folder_id`（根目录为空字符串）；子目录上传未返回文件消息 ID 时不从同名历史消息推断引用。
 

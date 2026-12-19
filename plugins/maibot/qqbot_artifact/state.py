@@ -42,6 +42,7 @@ class ArtifactStateStore:
             content_sha256=content_sha256,
             reply_message_id=str(payload.get("reply_message_id") or "").strip(),
             notice_sent=bool(payload.get("notice_sent", True)),
+            pending_text=str(payload.get("pending_text") or ""),
             folder_id=folder_id,
         )
 
@@ -55,6 +56,7 @@ class ArtifactStateStore:
             "content_sha256": state.content_sha256,
             "reply_message_id": state.reply_message_id,
             "notice_sent": state.notice_sent,
+            "pending_text": state.pending_text,
         }
         temporary = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
         try:
