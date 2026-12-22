@@ -5,11 +5,21 @@ const { createHash } = require('node:crypto');
 const { fileURLToPath } = require('node:url');
 
 async function privateFile(files, raw) {
-  const file = /^file:/i.test(raw) ? fileURLToPath(raw) : raw;
-  if (!path.isAbsolute(file) || !/\.pdf$/i.test(file) || /^[\\/]{2}/.test(file)) return files.resolve(raw);
-  const stat = await fs.promises.stat(file);
-  if (!stat.isFile() || stat.size > 100 * 1024 ** 2) throw Error('私聊 PDF 超过 100 MiB 或文件无效');
-  return path.resolve(file);
+  // 网络和内联数据仍交给原解析器，本机附件只验证实际可读性。
+  const ref = raw.trim();
+  const remote = /^(?:https?:|base64:|data:|\/download\?)/i.test(ref);
+  if (remote) return files.resolve(ref);
+  const file = /^file:/i.test(ref) ? fileURLToPath(ref) : ref;
+  const local = path.resolve(file);
+  const stat = await fs.promises.stat(local);
+  if (!stat.isFile() || !stat.size) throw Error('私聊附件必须是非空的普通文件');
+  const handle = await fs.promises.open(local, 'r');
+  try {
+    if (!(await handle.read(Buffer.alloc(1), 0, 1, 0)).bytesRead) throw Error('私聊附件不可读');
+  } finally {
+    await handle.close();
+  }
+  return local;
 }
 
 // 仅按收到过的消息段查找，绝不把请求里的 file 当成本机路径读取。

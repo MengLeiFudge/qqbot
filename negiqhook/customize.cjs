@@ -7,6 +7,20 @@ const vm = require('node:vm');
 const input = path.resolve(__dirname, '../.codex/tmp/negi-85269455/NegiQhook-85269455');
 const output = path.join(__dirname, 'source');
 const edits = {
+  'qqproto/core/index.js': ['8345237a2b9b5bd1a412ae06972b3593335a012c4de025cd766e5f90bfe82fa2', s => s
+    .replace('const { FileSource,', "const { privateFile } = require('../../../media.cjs');\nconst { FileSource,")
+    .replace('const file = await this.files.resolve(reference);', `const file = channel?.scene === 'private'
+          ? await privateFile(this.files, reference) : await this.files.resolve(reference);`)],
+  // 只登记静态识别信息。上游 BUILD_PROFILES 的成员会自动获得写权限。
+  'qqproto/lib/compat.js': ['d56f01640484540c8eb6cc36703bb01ef6032f1ca080f25149bfae4991c1fc6d', s => s
+    .replace('const BUILD_PROFILES =', `const STATIC_BUILDS = Object.freeze({
+  '9.9.38-55723': { family: '9.9.38', notes: 'Windows x64，已核验安装包与入口，未实机验证' }
+});
+const BUILD_PROFILES =`)
+    .replace('const profile = BUILD_PROFILES[version] || null;', `const tested = version ? TESTED_QQ_VERSIONS.includes(version) : null;
+  const profile = tested ? BUILD_PROFILES[version] : STATIC_BUILDS[version];`)
+    .replace('  const tested = version ? !!profile : null;\n', '')
+    .replaceAll('version && !profile', 'version && !tested')],
   'src/headless/app.main.js': ['72761675f112ce4b46bc600a099c5c60415743bffd7af526314d18e683e55546', s => s
     .replace('const logFile =', `const guard = require('../../../login-guard.cjs').loginGuard(
   path.resolve(__dirname, '../../../data/login-pause'), quickUin(), QR_PATH, code => process.exit(code));
@@ -34,6 +48,22 @@ const logFile =`)
     .replace('  ctx.self = await loginSequence(ctx);', '  ctx.self = await loginSequence(ctx);\n  guard.success(ctx.self.uin);')
     .replace('    headless: true,', "    onForcedOffline: () => guard.stop('kicked'),\n    headless: true,")],
   'scripts/proto_bridge.js': ['a01da3cd95bb1313d6afedab461ad497edf14e2ee8fb9bd2b900441e488f83fb', s => s
+    .replace(/  function fileInfoOf\(file, name\) \{[\s\S]*?    let fileName =/, `  function fileInfoOf(file, name) {
+    const hash = crypto.createHash('md5');
+    const block = Buffer.allocUnsafe(1024 * 1024);
+    const fd = fs.openSync(file, 'r');
+    let size = 0;
+    try {
+      for (;;) {
+        const n = fs.readSync(fd, block, 0, block.length, null);
+        if (!n) break;
+        hash.update(block.subarray(0, n));
+        size += n;
+      }
+    } finally { fs.closeSync(fd); }
+    const md5 = hash.digest('hex');
+    let fileName =`)
+    .replace('return { md5: md5, size: buf.length, fileName: fileName };', 'return { md5, size, fileName };')
     .replace('file: text(ptt.fileName),', 'file: text(ptt.fileName), path: text(ptt.filePath), file_uuid: text(ptt.fileUuid),')
     .replace('onKickedOffLine: (info) => emit({', 'onKickedOffLine: (info) => { try { emit({')
     .replace('self_id: currentSelf().uin, payload: info || {}\n      })', 'self_id: currentSelf().uin, payload: info || {}\n      }); } finally { fileConfig.onForcedOffline?.(); } }')],

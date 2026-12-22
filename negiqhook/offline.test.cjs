@@ -114,14 +114,60 @@ test('get_record 返回 WAV 原文，拒绝把 SILK 标成 WAV', async t => {
   fs.writeFileSync(file,'#!SILK_V3\nabc'); assert.equal((await send('get_record',params)).status,'failed');
   assert.equal((await send('get_record',{file:'cached'})).status,'ok');
 });
-test('仅私聊本机 PDF 接受 100 MiB，超出一字节拒绝', async t => {
-  const file = path.join(temp(t),'private.pdf'); fs.writeFileSync(file,'%PDF-1.7');
-  const size = 100 * 1024 ** 2; fs.truncateSync(file,size);
-  const {send,calls,core} = endpoint(); const params = {file,user_id:10002};
-  await assert.rejects(core.files.resolve(file),/64 MB/);
-  assert.equal((await send('upload_private_file',params)).data.file_size,size);
-  fs.truncateSync(file,size+1); assert.equal((await send('upload_private_file',params)).status,'failed');
-  assert.deepEqual(calls,['upload_private_file']);
+test('私聊本机附件不按扩展名和大小拦截，通用解析器保持原限制', async t => {
+  const dir = temp(t);
+  const {send,calls,core} = endpoint();
+  for (const [name,size] of [['文档.pdf',100*1024**2+1],['archive.zip',128*1024**2],['raw',64*1024**2+1]]) {
+    const file = path.join(dir,name);
+    fs.writeFileSync(file,'x'); fs.truncateSync(file,size);
+    await assert.rejects(core.files.resolve(file),/64 MB/);
+    for (const ref of [file,path.relative(process.cwd(),file),require('node:url').pathToFileURL(file).href]) {
+      const result = await send('upload_private_file',{file:ref,user_id:10002});
+      assert.equal(result.data.file_size,size);
+    }
+  }
+  assert.equal(calls.length,9);
+});
+test('普通私聊 file 段也放开大小，群聊仍按原规则', async t => {
+  const {Core} = require('./source/qqproto/core');
+  const core = new Core({rpc:{}});
+  const file = path.join(temp(t),'large.bin');
+  fs.writeFileSync(file,'x'); fs.truncateSync(file,101*1024**2);
+  const segments = [{type:'file',data:{file}}];
+  assert.equal((await core.prepareSegments(segments,{scene:'private'}))[0].data.file,file);
+  await assert.rejects(core.prepareSegments(segments,{scene:'group'}),/64 MB/);
+});
+test('目录、空文件、缺失和不可读文件均不会触发上传', async t => {
+  const dir = temp(t), file = path.join(dir,'private');
+  const {send,calls} = endpoint();
+  const reject = async file => assert.equal((await send('upload_private_file',{file,user_id:10002})).status,'failed');
+  await reject(dir); await reject(file); fs.writeFileSync(file,''); await reject(file);
+  fs.writeFileSync(file,'x');
+  t.mock.method(fs.promises,'open',async () => {throw Error('EACCES');});
+  await reject(file); assert.deepEqual(calls,[]);
+});
+test('分块摘要覆盖尾块，不整体读入文件', t => {
+  const bridge = source('scripts/proto_bridge.js');
+  const fragment = bridge.slice(bridge.indexOf('function fileInfoOf('),bridge.indexOf('function stageFile('));
+  const crypto = require('node:crypto');
+  const info = vm.runInNewContext(`(${fragment})`, {fs,crypto,path,Buffer,text:String});
+  const file = path.join(temp(t),'example.bin'), data = Buffer.alloc(2*1024**2+7,17);
+  fs.writeFileSync(file,data);
+  assert.doesNotMatch(fragment,/readFileSync/);
+  const result = info(file,'example.bin');
+  assert.equal(result.size,data.length);
+  assert.equal(result.md5,crypto.createHash('md5').update(data).digest('hex'));
+});
+test('9.9.38 仅静态识别，已验证构建与未知版本策略不变', () => {
+  const {assessBridge,assertActionAllowed,TESTED_QQ_VERSIONS} = require('./source/qqproto/lib/compat');
+  const assess = qq_version => assessBridge({qq_version});
+  const candidate = assess('9.9.38-55723');
+  assert.equal(candidate.profile,'9.9.38'); assert.equal(candidate.known,true);
+  assert.equal(candidate.tested,false); assert.equal(candidate.writesBlocked,true);
+  assert.throws(()=>assertActionAllowed('upload_private_file',candidate),/unverified/);
+  assert.equal(assess('9.9.38-55724').known,false);
+  assert.deepEqual(TESTED_QQ_VERSIONS,['9.9.36-53644','9.9.36-53489']);
+  for (const v of TESTED_QQ_VERSIONS) assert.equal(assess(v).writesBlocked,false);
 });
 test('调试日志不含消息正文或错误原文', async () => {
   assert.doesNotMatch(source('qqproto/index.js'),/logger.debug\(.*raw_message/);

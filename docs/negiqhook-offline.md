@@ -23,18 +23,29 @@
 
 ## JS 定制与验证范围
 
-上表记录原始快照。`negiqhook/customize.cjs` 从 `.codex/tmp/negi-85269455/NegiQhook-85269455/` 读取已审计快照，对四个改动文件核对原始 SHA-256，再在 `negiqhook/source/` 生成 JS 副本。该目录不进 Git，不包含完整发行包。遇到不同的已有文件时停止，避免覆盖本地修改。离线复核命令为 `node negiqhook/customize.cjs` 和 `node negiqhook/offline.test.cjs`。测试使用临时文件、模拟服务和抽取的登录回调，不加载 QQ 入口。
+上表记录原始快照。`negiqhook/customize.cjs` 从 `.codex/tmp/negi-85269455/NegiQhook-85269455/` 读取已审计快照，对六个改动文件核对原始 SHA-256，再在 `negiqhook/source/` 生成 JS 副本。该目录不进 Git，不包含完整发行包。遇到不同的已有文件时停止，避免覆盖本地修改。离线复核命令为 `node negiqhook/customize.cjs` 和 `node negiqhook/offline.test.cjs`。测试使用临时文件、模拟服务和抽取的登录回调，不加载 QQ 入口。
 
 - `login-guard.cjs` 要求显式账号。取码前独占创建 `.pending`，重复请求、重复图片、超时或失败会停止当前 JS 宿主，在 `negiqhook/data/login-pause/` 写入 `<QQ>.txt`。15 分钟内拒绝启动，过期不会自动发起登录。异常退出遗留的额度在下次启动时触发暂停。账号不符、强制下线、受限和无法确认的快速登录失败另写 `.blocked`，需人工核查。普通断网仍由原客户端恢复。保护范围限于定制 JS 收到的事件，客户端内部行为和外部启动器尚未实测。
 - 首张二维码 PNG 暂存于本机，成功或停止时清除。普通事件调试日志不再输出昵称、聊天正文或二维码链接。原始事件仍交给业务处理，调试页面及外层控制台仍需单独保护。
 - `media.cjs` 只从当前消息缓存中匹配媒体，不按调用方传入的路径读取。图片复用上游原图恢复逻辑。缩略图、歧义、大小或摘要不符会报错。`get_record` 可返回已落盘的 WAV、AMR、SILK 原始数据，无法将 SILK 或 AMR 转成 MaiBot 默认要求的 WAV。两项均限制为 30 MiB。
-- 私聊绝对路径 PDF 上限单独提高到 100 MiB。测试用模拟发送出口验证边界，未实际发送加密文档。群文件和其他文件仍受原有上限约束。
+- `upload_private_file` 和普通私聊 `file` 消息段接受绝对路径、相对路径及 `file:` URL。只检查本地文件存在、是普通文件、非空且能实际读取，不按扩展名和体积拒绝。文件摘要按 1 MiB 分块计算。磁盘空间、处理时间、QQ 客户端和服务端仍会影响实际上传结果。群文件、网络下载和内联数据继续走原解析器。`qqbot_comic` 自己的 PDF 分卷设置保持不变。
 
 ## 客户端与隔离
 
-`qqproto/lib/compat.js` 第 18–30 行列出的 Windows x64 构建是 `9.9.36-53644` 和 `9.9.36-53489`。`9.9.37-54395` 只有部分样本，现有 `9.9.33-52230` 与腾讯 12 月 16 日发布的 `9.9.38` 均未列入默认已验证表。
+原版 `qqproto/lib/compat.js` 的实机验证表仍只有 `9.9.36-53644` 和 `9.9.36-53489`。定制层另行登记 `9.9.38-55723`，返回 `known=true`、`tested=false`，默认阻止写操作。不能把静态识别当作登录或消息收发验证。
 
-仅接受[腾讯官方下载信息](https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json)中的 Windows x64 包或具有可追溯腾讯来源的同构建本地包。验证 HTTPS 来源、Authenticode 有效链和腾讯发布者、SHA-256、PE x64、完整构建号与包内版本信息一致后才可评估。记录散列不能替代验证发行者。2026-12-22 腾讯下载主配置和备用配置均返回 HTTP 200，仅给出 Windows 9.9.38。该版 x64 官方链接签发后范围请求返回 HTTP 206，总大小 334965928 字节。`https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.36/release/` 目录返回 HTTP 403。两个旧构建均缺少具体发布路径和文件名，不能据目录响应断言下架，未取得目标安装包或执行验签。禁止使用桌面 QQ、复用旧登录态、放开未验证版本或修改现有 NapCat 目录。
+2026-12-22 从[腾讯官方配置](https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json)指定的 `qqdl.gtimg.cn` 签发链接下载 `QQ_9.9.38_261216_x64_01.exe`，共 334965928 字节。安装包 SHA-256 为 `BC4D2872C1DEDDB0473869F789D6A214BFB44CA5C8A9F51864370E5196CEBBC6`。`Get-AuthenticodeSignature` 确认安装包签名有效，发布者为 Tencent Technology (Shenzhen) Company Limited。安装包产品版本为 `9.9.38.55723-8d3013c7`。
+
+安装包保存在 `negiqhook/runtime/downloads/`。仅解包至 `negiqhook/runtime/qq-9.9.38/`，未执行安装程序或加载任何 QQ 模块。目录与官方二进制均不进 Git。
+
+| 核对项 | 静态结果 |
+|---|---|
+| 客户端目录 | `Files/versions/config.json` 的 `curVersion`、`resources/app/package.json` 的 `version` 和版本子目录均为 `9.9.38-55723`。`QQ.exe`、`QQNT.dll`、`wrapper.node` 均为 AMD64 且签名有效。`wrapper.node` 自身的文件版本 `9.8.0.25194` 不能用作客户端版本。 |
+| Electron 入口 | `resources/app/package.json` 声明 `./application.asar/app_launcher/index.js`，ASAR 目录存在该文件，`isByteCodeShell=true`。与上游手册记录的 9.9.36 入口布局一致。现有 `wrapper.node` 候选路径匹配，无需改写客户端。 |
+| 服务名称 | 桥接脚本引用的 14 个 QQ 服务名称均能在 `wrapper.node` 找到字符串。四个关键方法名 `sendMsg`、`addKernelMsgListener`、`generateMsgUniqueId`、`getServerTime` 也可见。名称存在无法证明导出关系、参数或调用结果。 |
+| 仍待核实 | 未在 `wrapper.node` 找到备用启动分支的 `startNT` 名称，无法据此断言已删除。没有同机 9.9.36 原包作逐项对比，原生 ABI、服务回调、登录所需版本参数及 Electron 运行时版本均未确认。未修改原生组件或猜测登录参数。 |
+
+`prepare.py` 发现隔离包时校验构建、平台、入口与关键文件，缺包则标记 `available=false`。规划中的 `tested` 和 `writesEnabled` 均为 `false`。不使用桌面 QQ，不复用登录态。
 
 `negiqhook/prepare.py` 只读 `napcat/accounts.json`，在被忽略的 `negiqhook/offline/` 生成四个规划文件。每个文件都标明 `loginEnabled=false`，只有 `network` 子对象属于上游网络配置。面板与 WS 按账号分别保留 6101–6104、6201–6204，profile、QQ 数据、用户数据和媒体目录各自独立。生成文件不产生监听，也不具有启动能力。
 
@@ -65,7 +76,7 @@
 
 ## 蓝铃审批前清单
 
-1. 先解决可信 QQ 构建、语音转码、媒体恢复和群禁言缺口，核实单码保护与外层重启行为。当前禁止实机切换。
+1. 先确认新构建运行时兼容性，解决语音转码、媒体恢复和群禁言缺口，核实单码保护与外层重启行为。当前禁止实机切换。
 2. 后续单独批准后，先在隔离环境确认隐私与数据目录、账号身份、日志脱敏、每轮取码限制和停止条件，保留原协议回退路径。
 3. 仅批准蓝铃后才考虑其专用窗口。核对 6103/6203 归属，同一账号不可双端并行。禁止全量启动，夜凛和风铃维持禁止登录，云栖保持原状。
 4. 验收需单独确认真实私聊及测试群范围。先检查账号、心跳、断线与恢复，再核对原消息、图片、语音、转发、文件、回执、拍一拍、复读和欢迎。跨机器人告警至少需要一台已部署监控的在线同伴，仅测一台不能验证真实接力。
