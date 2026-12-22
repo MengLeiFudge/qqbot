@@ -129,6 +129,7 @@ $launchArgs = @(
     "--data", $dataDir,
     "--user-data", $userDataDir,
     "--port", [string]$bridgePort,
+    "--force",
     "--start-endpoint",
     "--allow-untested",
     "--protocol", "onebot",

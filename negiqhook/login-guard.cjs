@@ -59,7 +59,7 @@ function loginGuard(directory, qq, qrFile, exit, now = Date.now) {
       pictured = true;
       const bytes = Buffer.from(String(value?.pngBase64QrcodeData || '').replace(/^data:image\/png;base64,/i, ''), 'base64');
       if (bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return stop();
-      try { fs.writeFileSync(qrFile, bytes, { mode: 0o600 }); } catch { stop(); }
+      try { fs.writeFileSync(qrFile, bytes, { mode: 0o600 }); return qrFile; } catch { stop(); }
     },
     success(uin) {
       if (String(uin) !== qq) return stop('identity');

@@ -29,7 +29,7 @@ const BUILD_PROFILES =`)
   path.resolve(__dirname, '../../../data/login-pause'), quickUin(), QR_PATH, code => process.exit(code));
 const logFile =`)
     .replace('    this.qrAttempts = 0;', '')
-    .replace(/  onQRCodeGetPicture\(value\) \{[\s\S]*?  onQRCodeSessionUserScaned/, `  onQRCodeGetPicture(value) { guard.picture(value); }
+    .replace(/  onQRCodeGetPicture\(value\) \{[\s\S]*?  onQRCodeSessionUserScaned/, `  onQRCodeGetPicture(value) { const f = guard.picture(value); if (f) log('qrcode saved', f, 'ready'); }
   onQRCodeSessionUserScaned`)
     .replace(/  onQRCodeSessionFailed\([\s\S]*?  onLogoutSucceed/, `  onQRCodeSessionFailed(...args) { guard.check(args); guard.stop(); }
   onLoginFailed() { guard.stop('login'); }
