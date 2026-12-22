@@ -411,7 +411,19 @@ class NapCatInboundCodec(NapCatInboundCardMixin, NapCatInboundTextMixin):
         actual_is_emoji = is_emoji or (subtype is not None and subtype not in {0, 4, 9})
 
         image_url = str(segment_data.get("url") or "").strip()
-        binary_data = await self._query_service.download_binary(image_url)
+        binary_data = None
+        # qqproto 的预览地址可能因账号目录隔离返回 403。优先按消息中的资源标识取原图。
+        if "thumb" in segment_data and image_url.startswith("http://127.0.0.1:") and "/api/file?" in image_url:
+            file_id = segment_data.get("file_id") or segment_data.get("md5") or segment_data.get("file")
+            if file_id:
+                try:
+                    detail = await self._query_service.call_action_data("get_image", {"file": str(file_id)})
+                    if isinstance(detail, Mapping) and detail.get("base64"):
+                        binary_data = self._decode_binary(str(detail["base64"]))
+                except (RuntimeError, ValueError) as exc:
+                    self._logger.warning(f"OneBot 原图读取失败，尝试预览地址：{type(exc).__name__}")
+        if not binary_data:
+            binary_data = await self._query_service.download_binary(image_url)
         if not binary_data:
             return self._build_text_segment("[emoji]" if actual_is_emoji else "[image]")
 

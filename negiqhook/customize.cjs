@@ -14,13 +14,16 @@ const edits = {
   // 只登记静态识别信息。上游 BUILD_PROFILES 的成员会自动获得写权限。
   'qqproto/lib/compat.js': ['d56f01640484540c8eb6cc36703bb01ef6032f1ca080f25149bfae4991c1fc6d', s => s
     .replace('const BUILD_PROFILES =', `const STATIC_BUILDS = Object.freeze({
-  '9.9.38-55723': { family: '9.9.38', notes: 'Windows x64，已核验安装包与入口，未实机验证' }
+  '9.9.38-55723': { family: '9.9.38', notes: 'Windows x64，蓝铃已验证入站和心跳，写入按实例精确授权' }
 });
 const BUILD_PROFILES =`)
     .replace('const profile = BUILD_PROFILES[version] || null;', `const tested = version ? TESTED_QQ_VERSIONS.includes(version) : null;
   const profile = tested ? BUILD_PROFILES[version] : STATIC_BUILDS[version];`)
     .replace('  const tested = version ? !!profile : null;\n', '')
-    .replaceAll('version && !profile', 'version && !tested')],
+    .replaceAll('version && !profile', 'version && !tested')
+    .replace('if (version && !tested) {', `if (version === '9.9.38-55723' && allowUntested && !criticalMissing.length) {
+    warnings.push('QQ 9.9.38-55723: writes enabled by local policy');
+  } else if (version && !tested) {`)],
   'src/headless/app.main.js': ['72761675f112ce4b46bc600a099c5c60415743bffd7af526314d18e683e55546', s => s
     .replace('const logFile =', `const guard = require('../../../login-guard.cjs').loginGuard(
   path.resolve(__dirname, '../../../data/login-pause'), quickUin(), QR_PATH, code => process.exit(code));
