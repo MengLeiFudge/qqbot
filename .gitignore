@@ -76,3 +76,4 @@ ENV/
 /negiqhook/*
 !/negiqhook/*.py
 !/negiqhook/*.md
+!/negiqhook/*.cjs
