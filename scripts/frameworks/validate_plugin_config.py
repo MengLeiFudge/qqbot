@@ -15,7 +15,18 @@ def main() -> int:
     """校验 TOML、启用字段和 MaiBot 要求的插件配置版本。"""
     targets = sorted((PROJECT_ROOT / "plugins").glob("*/config.toml"))
     management = PROJECT_ROOT / "src/plugins/built_in/plugin_management/config.toml"
-    targets.append(management)
+    core_pm = PROJECT_ROOT / "src/core/commands/plugin_management.py"
+    if management.exists() or not core_pm.is_file():
+        targets.append(management)
+    else:
+        bot_cfg_path = PROJECT_ROOT / "config/bot_config.toml"
+        try:
+            bot_cfg = tomllib.loads(bot_cfg_path.read_text(encoding="utf-8-sig"))
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise RuntimeError(f"无法解析主配置 {bot_cfg_path}: {type(exc).__name__}") from None
+        disabled = bot_cfg.get("plugin", {}).get("disabled_commands", [])
+        if not isinstance(disabled, list) or "core.pm" not in disabled:
+            raise RuntimeError(f"{bot_cfg_path} 必须在 [plugin].disabled_commands 中禁用 core.pm")
     for path in targets:
         try:
             data = tomllib.loads(path.read_text(encoding="utf-8-sig"))

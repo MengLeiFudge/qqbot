@@ -39,7 +39,12 @@ if (-not (Test-Path -LiteralPath $PythonExe -PathType Leaf)) {
     }
     Push-Location $ProjectRoot
     try {
-        & $uv.Source sync --frozen
+        if (Test-Path -LiteralPath (Join-Path $ProjectRoot "uv.lock")) {
+            & $uv.Source sync --frozen
+        }
+        else {
+            & $uv.Source sync
+        }
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $PythonExe -PathType Leaf)) {
             throw "Failed to prepare the MaiBot environment: $PythonExe"
         }
@@ -147,11 +152,8 @@ function Wait-LocalServicesReady {
     if ($LocalServices.Count -eq 0) {
         return
     }
-    # 扩展插件在 WebUI 之前加载；WebUI 就绪后最多补等 15 秒，快速暴露端口绑定失败。
-    $serviceDeadline = [DateTime]::UtcNow.AddSeconds(15)
-    if ($Deadline -lt $serviceDeadline) {
-        $serviceDeadline = $Deadline
-    }
+    # MaiBot 1.5+ 先起宿主 WebUI，再异步拉起 Bot Worker 与扩展插件，沿用主超时预算等待本机服务就绪。
+    $serviceDeadline = $Deadline
     while ($true) {
         if ($null -ne $StartedProcess -and $StartedProcess.HasExited) {
             throw "MaiBot exited early with code $($StartedProcess.ExitCode). Logs: $StdoutLog ; $StderrLog"

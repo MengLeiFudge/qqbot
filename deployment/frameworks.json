@@ -8,8 +8,8 @@
   },
   "maibot": {
     "repository": "Mai-with-u/MaiBot",
-    "tag": "1.2.3",
-    "commit": "762348103fd086471f72ed2997b730f7b865b674",
+    "tag": "v1.5.0",
+    "commit": "63208b6c22e29d8a2918e9624ab1ee3222bbcee7",
     "entrypoint": "bot.py",
     "pluginDirectory": "plugins"
   },

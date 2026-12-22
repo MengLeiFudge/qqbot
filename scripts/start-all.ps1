@@ -6,7 +6,7 @@
     [switch]$SkipInstall,
     [int]$TimeoutSeconds = 240,
     [switch]$AccountWorker,
-    [ValidateSet("all", "napcat", "framework")]
+    [ValidateSet("all", "negiqhook", "napcat", "framework")]
     [string]$Phase = "all",
     [switch]$NoPauseOnFailure,
     [string]$WindowTitle = ""
@@ -17,8 +17,7 @@ $timer = [System.Diagnostics.Stopwatch]::StartNew()
 $ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $WorkspaceRoot = Split-Path -Parent $ScriptRoot
 $AccountsPath = Join-Path $WorkspaceRoot "napcat\accounts.json"
-$NapCatEnsureScript = Join-Path $WorkspaceRoot "napcat\scripts\ensure-account.ps1"
-$NapCatHideScript = Join-Path $WorkspaceRoot "napcat\scripts\hide-account-windows.ps1"
+$NegiEnsureScript = Join-Path $WorkspaceRoot "negiqhook\scripts\ensure-account.ps1"
 
 
 
@@ -102,23 +101,14 @@ function Invoke-FrameworkStart {
     Invoke-PowerShellScript -Path $startPath -Arguments $arguments -Label ([string]$Account.framework.name) -CaptureOutput
 }
 
-function Invoke-NapCatStart {
+function Invoke-ProtocolStart {
     param([object]$Account)
 
     $arguments = @(
         "-Target", [string]$Account.target,
         "-TimeoutSeconds", [string]$TimeoutSeconds
     )
-    Invoke-PowerShellScript -Path $NapCatEnsureScript -Arguments $arguments -Label ("NapCat/{0}" -f $Account.target) -WaitForLogin
-}
-
-function Invoke-NapCatWindowHide {
-    param([object]$Account)
-
-    Invoke-PowerShellScript `
-        -Path $NapCatHideScript `
-        -Arguments @("-Target", [string]$Account.target) `
-        -Label ("NapCat window hide/{0}" -f $Account.target)
+    Invoke-PowerShellScript -Path $NegiEnsureScript -Arguments $arguments -Label ("NegiQhook/{0}" -f $Account.target) -WaitForLogin
 }
 
 function Wait-OneBotPeer {
@@ -147,31 +137,29 @@ function Wait-OneBotPeer {
 function Invoke-AccountStart {
     param(
         [object]$Account,
-        [ValidateSet("all", "napcat", "framework")]
+        [ValidateSet("all", "negiqhook", "napcat", "framework")]
         [string]$WorkerPhase = "all"
     )
 
-    if ($WorkerPhase -eq "napcat") {
-        Write-Host "[qqbot] Ensuring NapCat for $($Account.label) ($($Account.qq))."
-        Invoke-NapCatStart -Account $Account
-        Invoke-NapCatWindowHide -Account $Account
-        return ("{0}({1}) napcat onebot={2}" -f $Account.label, $Account.qq, $Account.oneBotPort)
+    if ($WorkerPhase -in @("negiqhook", "napcat")) {
+        Write-Host "[qqbot] Ensuring NegiQhook for $($Account.label) ($($Account.qq))."
+        Invoke-ProtocolStart -Account $Account
+        return ("{0}({1}) negiqhook onebot={2}" -f $Account.label, $Account.qq, $Account.oneBotPort)
     }
     if ($WorkerPhase -eq "framework") {
         Write-Host "[qqbot] Starting $($Account.label) ($($Account.qq)) via $($Account.framework.name)."
         Invoke-FrameworkStart -Account $Account
         Wait-OneBotPeer -Account $Account -Timeout $TimeoutSeconds
-        Invoke-NapCatWindowHide -Account $Account
         return ("{0}({1}) framework={2} onebot={3}" -f $Account.label, $Account.qq, $Account.framework.name, $Account.oneBotPort)
     }
 
     Write-Host "[qqbot] Starting $($Account.label) ($($Account.qq)) via $($Account.framework.name)."
     if ($Account.connectionMode -eq "reverse-client") {
         Invoke-FrameworkStart -Account $Account
-        Invoke-NapCatStart -Account $Account
+        Invoke-ProtocolStart -Account $Account
     }
     elseif ($Account.connectionMode -eq "forward-server") {
-        Invoke-NapCatStart -Account $Account
+        Invoke-ProtocolStart -Account $Account
         Invoke-FrameworkStart -Account $Account
     }
     else {
@@ -179,14 +167,13 @@ function Invoke-AccountStart {
     }
 
     Wait-OneBotPeer -Account $Account -Timeout $TimeoutSeconds
-    Invoke-NapCatWindowHide -Account $Account
     return ("{0}({1}) framework={2} onebot={3}" -f $Account.label, $Account.qq, $Account.framework.name, $Account.oneBotPort)
 }
 
 function Start-AccountWorker {
     param(
         [object]$Account,
-        [ValidateSet("all", "napcat", "framework")]
+        [ValidateSet("all", "negiqhook", "napcat", "framework")]
         [string]$WorkerPhase = "all",
         [switch]$Hidden
     )
@@ -280,11 +267,8 @@ try {
     if (-not (Test-Path $AccountsPath)) {
         throw "Account manifest not found: $AccountsPath"
     }
-    if (-not (Test-Path $NapCatEnsureScript)) {
-        throw "NapCat account launcher not found: $NapCatEnsureScript"
-    }
-    if (-not (Test-Path $NapCatHideScript)) {
-        throw "NapCat window controller not found: $NapCatHideScript"
+    if (-not (Test-Path $NegiEnsureScript)) {
+        throw "NegiQhook account launcher not found: $NegiEnsureScript"
     }
     $manifest = Get-Content -Path $AccountsPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($Target -eq "all") {
@@ -315,31 +299,34 @@ try {
     }
     else {
         Write-Host "[qqbot] Starting target '$Target'."
-        $launchFailures = [System.Collections.Generic.List[string]]::new()
+        $loginFailures = [System.Collections.Generic.List[string]]::new()
+        $frameworkFailures = [System.Collections.Generic.List[string]]::new()
+        $readyAccounts = [System.Collections.Generic.List[object]]::new()
         $canPipeline = @($accounts | Where-Object { $_.connectionMode -ne "forward-server" }).Count -eq 0
         if ($canPipeline) {
-            Write-Host "[qqbot] 阶段 1/2：按顺序串行确认各账号 NapCat 登录就绪。"
+            Write-Host "[qqbot] 阶段 1/2：按顺序串行确认各账号 NegiQhook 登录就绪。"
             foreach ($account in $accounts) {
                 try {
-                    $worker = Start-AccountWorker -Account $account -WorkerPhase "napcat"
+                    $worker = Start-AccountWorker -Account $account -WorkerPhase "negiqhook"
+                    # 串行登录：前一个账号扫码完成、OneBot 就绪后，才处理下一个账号。
+                    Wait-AccountWorkers -Workers @($worker)
+                    [void]$readyAccounts.Add($account)
                 }
                 catch {
-                    [void]$launchFailures.Add("$($account.label): $($_.Exception.Message)")
-                    Write-Host "[qqbot] 无法打开 $($account.label) 的 NapCat 登录窗口：$($_.Exception.Message)" -ForegroundColor Red
-                    break
+                    [void]$loginFailures.Add("$($account.label)($($account.qq)): $($_.Exception.Message)")
+                    Write-Host "[qqbot] $($account.label) ($($account.qq)) NegiQhook 登录失败，继续处理其余账号：$($_.Exception.Message)" -ForegroundColor Yellow
                 }
-                # 串行登录：前一个账号扫码完成、OneBot 就绪后，才处理下一个账号。
-                Wait-AccountWorkers -Workers @($worker)
             }
-            if ($launchFailures.Count -gt 0) {
-                throw "Account NapCat startup failed: $($launchFailures -join '; ')."
+            if ($readyAccounts.Count -eq 0) {
+                throw "所有账号 NegiQhook 登录均未就绪：$($loginFailures -join '; ')."
             }
 
-            Write-Host "[qqbot] 阶段 2/2：按账号顺序错峰启动 MaiBot 并等待连接就绪。"
+            Write-Host "[qqbot] 阶段 2/2：按账号顺序错峰启动已就绪账号的 MaiBot 并等待连接就绪。"
             # MaiBot 启动后立即清理图片，之后从每次完成时起计时。只为新启动的实例留出清理时间。
             $cleanupSpacingSeconds = 75
             $nextStart = [DateTime]::MinValue
-            foreach ($account in $accounts) {
+            $startedAccounts = [System.Collections.Generic.List[object]]::new()
+            foreach ($account in $readyAccounts) {
                 $root = Join-Path $WorkspaceRoot ([string]$account.framework.root)
                 $pidFile = Join-Path $root '.runtime\maibot.pid'
                 $previous = if (Test-Path -LiteralPath $pidFile) { (Get-Item -LiteralPath $pidFile).LastWriteTimeUtc }
@@ -350,9 +337,10 @@ try {
                     }
                     $worker = Start-AccountWorker -Account $account -WorkerPhase "framework" -Hidden
                     Wait-AccountWorkers -Workers @($worker)
+                    [void]$startedAccounts.Add($account)
                 }
                 catch {
-                    [void]$launchFailures.Add("$($account.label): $($_.Exception.Message)")
+                    [void]$frameworkFailures.Add("$($account.label): $($_.Exception.Message)")
                     Write-Host "[qqbot] 无法启动 $($account.label) 的框架任务：$($_.Exception.Message)" -ForegroundColor Red
                     if ($ForceRestart) { break }
                 }
@@ -363,33 +351,40 @@ try {
                     }
                 }
             }
-            if ($launchFailures.Count -gt 0) {
-                throw "Account framework startup failed: $($launchFailures -join '; ')."
+            if ($frameworkFailures.Count -gt 0) {
+                throw "Account framework startup failed: $($frameworkFailures -join '; ')."
             }
+            $accounts = @($startedAccounts)
         }
         else {
             Write-Host "[qqbot] 正在按顺序打开账号窗口；每个账号登录就绪后才打开下一个。"
             foreach ($account in $accounts) {
                 try {
                     $worker = Start-AccountWorker -Account $account -WorkerPhase "all"
+                    Wait-AccountWorkers -Workers @($worker)
+                    [void]$readyAccounts.Add($account)
                 }
                 catch {
-                    [void]$launchFailures.Add("$($account.label): $($_.Exception.Message)")
-                    Write-Host "[qqbot] 无法打开 $($account.label) 的启动窗口：$($_.Exception.Message)" -ForegroundColor Red
-                    break
+                    [void]$loginFailures.Add("$($account.label)($($account.qq)): $($_.Exception.Message)")
+                    Write-Host "[qqbot] $($account.label) 启动失败，继续处理其余账号：$($_.Exception.Message)" -ForegroundColor Yellow
                 }
-                # 串行登录：前一个账号扫码完成、OneBot 就绪后，才打开下一个账号窗口。
-                Wait-AccountWorkers -Workers @($worker)
             }
-            if ($launchFailures.Count -gt 0) {
-                throw "Account startup window failed to open: $($launchFailures -join '; ')."
+            if ($readyAccounts.Count -eq 0) {
+                throw "所有账号启动失败：$($loginFailures -join '; ')."
             }
+            $accounts = @($readyAccounts)
         }
 
-        Write-Host ("[qqbot] Target '$Target' is ready in {0:F2}s." -f $timer.Elapsed.TotalSeconds)
+        Write-Host ("[qqbot] Target '$Target' finished in {0:F2}s." -f $timer.Elapsed.TotalSeconds)
         foreach ($account in $accounts) {
             $summary = "{0}({1}) framework={2} onebot={3}" -f $account.label, $account.qq, $account.framework.name, $account.oneBotPort
-            Write-Host "[qqbot] READY $summary"
+            Write-Host "[qqbot] READY $summary" -ForegroundColor Green
+        }
+        if ($loginFailures.Count -gt 0) {
+            Write-Host "[qqbot] 以下账号未登录成功：" -ForegroundColor Yellow
+            foreach ($item in $loginFailures) {
+                Write-Host "  - $item" -ForegroundColor Yellow
+            }
         }
     }
     exit 0

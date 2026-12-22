@@ -23,7 +23,7 @@ from src.llm_models.payload_content.context_item import (
     UserMessageItem,
     build_portable_output_items,
 )
-from src.llm_models.request_snapshot import serialize_context_items_snapshot
+from src.llm_models.payload_content.context_snapshot import serialize_context_items_snapshot
 
 LEASE_SECONDS = 60
 WAIT_SECONDS = 25

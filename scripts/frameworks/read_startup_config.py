@@ -66,14 +66,21 @@ def main() -> None:
     bot = config["bot"]
     nickname = bot["nickname"]
     qq_account = str(bot.get("qq_account", "")).strip()
-    webui = config["webui"]
+    host_path = project_root / "host" / "config.toml"
+    if host_path.is_file():
+        host_config = _load_toml(host_path)
+        webui = host_config.get("webui", {})
+        webui_source = host_path
+    else:
+        webui = config.get("webui", {})
+        webui_source = path
     port = webui["port"]
     if not isinstance(nickname, str) or not nickname.strip():
         raise ValueError(f"{path}: bot.nickname 必须为非空字符串")
     if webui.get("enabled") is not True:
-        raise ValueError(f"{path}: 启动器要求 webui.enabled = true")
+        raise ValueError(f"{webui_source}: 启动器要求 webui.enabled = true")
     if type(port) is not int or not 1 <= port <= 65535:
-        raise ValueError(f"{path}: webui.port 必须为 1–65535 的整数")
+        raise ValueError(f"{webui_source}: webui.port 必须为 1–65535 的整数")
     local_services = _read_local_services(project_root, qq_account)
     print(json.dumps({"nickname": nickname, "webui_port": port, "local_services": local_services}))
 

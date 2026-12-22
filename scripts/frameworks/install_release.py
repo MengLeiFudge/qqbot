@@ -14,7 +14,7 @@ from deploy_plugins import PLUGIN_MANAGEMENT, WORKSPACE, deploy_plugins, framewo
 
 STATE = {
     "astrbot": ("data", ".astrbot", ".env"),
-    "maibot": ("config", "data", "plugins", "logs", "temp", "custom_prompts", ".env", "eula.confirmed", "privacy.confirmed"),
+    "maibot": ("config", "data", "host", "plugins", "logs", "temp", "custom_prompts", ".env", "eula.confirmed", "privacy.confirmed"),
 }
 RECORD = ".qqbot-release.json"
 
@@ -64,25 +64,25 @@ def install_release(account, manifest, local_source=None):
         shutil.copytree(local_source, stage)
     if not (stage / spec["entrypoint"]).is_file() or not (stage / "pyproject.toml").is_file():
         raise RuntimeError(f"官方包缺少入口或 pyproject.toml：{stage}")
-    if kind == "maibot" and not (stage / "uv.lock").is_file():
-        raise RuntimeError(f"MaiBot 发布包缺少 uv.lock：{stage}")
 
     retained = set(STATE[kind])
     if kind == "maibot":
         config = stage / PLUGIN_MANAGEMENT
-        if not (config.parent / "plugin.py").is_file():
+        core_pm = stage / "src/core/commands/plugin_management.py"
+        if (config.parent / "plugin.py").is_file():
+            existing = root / PLUGIN_MANAGEMENT
+            if existing.is_file():
+                shutil.copy2(existing, config)
+            else:
+                config.write_text('[plugin]\nconfig_version = "1.2.0"\nenabled = false\n', encoding="utf-8")
+        elif not core_pm.is_file():
             raise RuntimeError(f"{spec['tag']} 的 MaiBot 插件管理位置已变化，请核对禁用设置。")
-        existing = root / PLUGIN_MANAGEMENT
-        if existing.is_file():
-            shutil.copy2(existing, config)
-        else:
-            config.write_text('[plugin]\nconfig_version = "1.2.0"\nenabled = false\n', encoding="utf-8")
     if local_source is not None:
-        dependency_file = "pyproject.toml" if kind == "astrbot" else "uv.lock"
+        dependency_file = "uv.lock" if (kind == "maibot" and (stage / "uv.lock").is_file()) else "pyproject.toml"
         old_dep, new_dep = root / dependency_file, stage / dependency_file
         if old_dep.is_file() and old_dep.read_bytes().replace(b"\r\n", b"\n") == new_dep.read_bytes().replace(b"\r\n", b"\n"):
             retained.add(".venv")
-            if kind == "astrbot" and not (stage / "uv.lock").exists():
+            if not (stage / "uv.lock").exists():
                 retained.add("uv.lock")
 
     prepared_record = transaction / RECORD

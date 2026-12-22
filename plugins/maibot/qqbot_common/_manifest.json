@@ -16,17 +16,23 @@
   },
   "host_application": {
     "min_version": "1.2.3",
-    "max_version": "1.2.3"
+    "max_version": "1.5.99"
   },
   "sdk": {
     "min_version": "2.8.0",
     "max_version": "2.99.99"
   },
   "dependencies": [],
-  "capabilities": ["config.get", "chat.get_group_streams", "message.get_by_id"],
+  "capabilities": [
+    "config.get",
+    "chat.get_group_streams",
+    "message.get_by_id"
+  ],
   "i18n": {
     "default_locale": "zh-CN",
-    "supported_locales": ["zh-CN"]
+    "supported_locales": [
+      "zh-CN"
+    ]
   },
   "plugin_type": "extension"
 }

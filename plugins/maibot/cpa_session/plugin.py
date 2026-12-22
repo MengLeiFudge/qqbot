@@ -18,13 +18,15 @@ from src.config.model_configs import APIProvider
 from src.llm_models.model_client.base_client import ResponseRequest
 from src.llm_models.model_client.openai_responses_client import OpenAIResponsesClient
 from src.llm_models.payload_content.context_item import ContextItem, ContextItemBuilder, ReasoningItem, RoleType
-from src.llm_models.request_snapshot import (
+from src.llm_models.payload_content.context_snapshot import (
     deserialize_context_items_snapshot,
+    serialize_context_item_snapshot,
+    serialize_context_items_snapshot,
+)
+from src.llm_models.request_snapshot import (
     deserialize_model_info_snapshot,
     deserialize_response_format_snapshot,
     deserialize_tool_options_snapshot,
-    serialize_context_item_snapshot,
-    serialize_context_items_snapshot,
 )
 
 from .history_window import HistoryWindows, compact_tail, order_request

@@ -87,7 +87,18 @@ def main() -> int:
         for directory in sorted(PLUGIN_ROOT.iterdir(), key=lambda item: item.name)
         if directory.is_dir() and directory.name not in ALLOWED_PLUGINS
     ]
-    targets.append(PLUGIN_MANAGEMENT_CONFIG)
+    core_pm = PROJECT_ROOT / "src" / "core" / "commands" / "plugin_management.py"
+    if PLUGIN_MANAGEMENT_CONFIG.exists() or not core_pm.is_file():
+        targets.append(PLUGIN_MANAGEMENT_CONFIG)
+    else:
+        bot_cfg_path = PROJECT_ROOT / "config" / "bot_config.toml"
+        try:
+            bot_cfg = tomllib.loads(bot_cfg_path.read_text(encoding="utf-8-sig"))
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise RuntimeError(f"无法解析主配置 {bot_cfg_path}: {type(exc).__name__}") from None
+        disabled = bot_cfg.get("plugin", {}).get("disabled_commands", [])
+        if not isinstance(disabled, list) or "core.pm" not in disabled:
+            raise RuntimeError(f"{bot_cfg_path} 必须在 [plugin].disabled_commands 中禁用 core.pm")
 
     corrections: list[Path] = []
     for target in targets:

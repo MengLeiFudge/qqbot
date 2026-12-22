@@ -72,7 +72,7 @@ const logFile =`)
     .replace('self_id: currentSelf().uin, payload: info || {}\n      })', 'self_id: currentSelf().uin, payload: info || {}\n      }); } finally { fileConfig.onForcedOffline?.(); } }')],
   'qqproto/index.js': ['ed6848ac7f1909c672eea01bebbc23c8678ca2d41018c2dbe0109907ceac9413', s => s
     .replace('mediaRoots: [...new Set([resolveRepoPath(), os.homedir(), ...options.uiDirs])],',
-      "mediaRoots: [...new Set([resolveRepoPath(), os.homedir(), ...(options.instance ? [path.resolve(options.instance, '..', 'data')] : []), ...options.uiDirs])],")
+      "mediaRoots: [...new Set([resolveRepoPath(), os.homedir(), ...(options.instance ? [path.resolve(options.instance, '..', 'data')] : []), ...(options.configFile ? [path.resolve(path.dirname(options.configFile), '..', 'data')] : []), ...options.uiDirs])],")
     .replace(/      const who = event.sender [^\n]*\n      logger.debug\(`event [^\n]*/, "      logger.debug('message', event.is_group ? 'group' : 'private');")],
   'qqproto/protocols/onebot11/actions.js': ['370518850cc24c14906017f605ec036ec2f05c147f99bf84acf83382cf0ad5bb', s => s
     .replace("const { validFileName }", "const { getMedia, privateFile } = require('../../../../media.cjs');\nconst { validFileName }")
