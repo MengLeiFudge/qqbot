@@ -157,6 +157,7 @@ class NapCatServerConfig(PluginConfigBase):
     __ui_label__: ClassVar[str] = "NapCat 连接"
     __ui_order__: ClassVar[int] = 1
 
+    provider: Literal["napcat", "negiqhook"] = Field(default="napcat", description="OneBot 动作兼容模式")
     host: str = Field(
         default=DEFAULT_NAPCAT_HOST,
         description="NapCat WebSocket 服务主机地址。",

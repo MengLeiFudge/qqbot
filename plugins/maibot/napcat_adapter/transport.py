@@ -6,8 +6,11 @@ from uuid import uuid4
 import asyncio
 import contextlib
 import json
+import time
 
 from .config import NapCatServerConfig
+from .health import HealthMonitor
+from .onebot import adapt_action, adapt_response
 
 if TYPE_CHECKING:
     from aiohttp import ClientWebSocketResponse as AiohttpClientWebSocketResponse
@@ -45,6 +48,7 @@ class NapCatTransportClient:
             on_payload: 收到非 echo 载荷后的异步回调。
         """
         self._logger = logger
+        self._health = HealthMonitor(self, logger)
         self._on_connection_opened = on_connection_opened
         self._on_connection_closed = on_connection_closed
         self._on_payload = on_payload
@@ -90,11 +94,13 @@ class NapCatTransportClient:
             return
 
         self._stop_requested = False
+        self._health.start(self._server_config)
         self._connection_task = asyncio.create_task(self._connection_loop(), name="napcat_adapter.connection")
 
     async def stop(self) -> None:
         """停止当前连接并清理所有后台任务。"""
         self._stop_requested = True
+        await self._health.stop()
         connection_task = self._connection_task
         self._connection_task = None
 
@@ -146,11 +152,13 @@ class NapCatTransportClient:
         response_future: asyncio.Future[Dict[str, Any]] = loop.create_future()
         self._pending_actions[echo_id] = response_future
 
+        action_name, params = adapt_action(server_config.provider, action_name, params)
         request_payload = {"action": action_name, "params": params, "echo": echo_id}
         try:
             async with self._send_lock:
                 await ws.send_str(json.dumps(request_payload, ensure_ascii=False))
-            return await asyncio.wait_for(response_future, timeout=timeout_seconds)
+            response = await asyncio.wait_for(response_future, timeout=timeout_seconds)
+            return adapt_response(server_config.provider, action_name, response, time.time())
         finally:
             self._pending_actions.pop(echo_id, None)
 
@@ -243,6 +251,7 @@ class NapCatTransportClient:
                     self._resolve_pending_action(echo_id, payload)
                     continue
 
+                self._health.observe(payload)
                 self._create_background_task(self._on_payload(payload), "napcat_adapter.payload")
         finally:
             if bootstrap_task is not None and not bootstrap_task.done():
@@ -308,6 +317,7 @@ class NapCatTransportClient:
             return
 
         self._connection_active = False
+        self._health.disconnected()
         try:
             await self._on_connection_closed()
         except Exception as exc:

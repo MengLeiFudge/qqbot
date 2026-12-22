@@ -71,3 +71,8 @@ ENV/
 # Local dependency caches
 /node_modules/
 .pnpm-store/
+
+# Local protocol sources, runtimes, profiles and build products
+/negiqhook/*
+!/negiqhook/*.py
+!/negiqhook/*.md
