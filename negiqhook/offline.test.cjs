@@ -98,12 +98,21 @@ test('get_image 只接受缓存标识，拒绝缩略图和歧义', async t => {
   observe('2','image',file,{file_uuid:'two',thumb:true});
   for(const key of ['cached','two']) assert.equal((await send('get_image',{file:key})).status,'failed');
 });
-test('拒绝读取校验失败和未下载完整的缓存图片', async t => {
-  const file = path.join(temp(t),'image.png'); fs.writeFileSync(file,Buffer.from(png,'base64'));
+test('允许服务端重压导致的元数据差异，拒绝截断或损坏图片', async t => {
+  const dir = temp(t);
+  const full = path.join(dir, 'image.png'); fs.writeFileSync(full, Buffer.from(png, 'base64'));
   for (const extra of [{md5:'0'.repeat(32)}, {file_size:123456}]) {
-    const {send,observe} = endpoint(); observe('1','image',file,extra);
-    assert.equal((await send('get_image',{file:'cached'})).status,'failed');
+    const {send,observe} = endpoint(); observe('1','image',full,extra);
+    assert.equal((await send('get_image',{file:'cached'})).status,'ok');
   }
+  const truncatedPng = path.join(dir, 'trunc.png');
+  fs.writeFileSync(truncatedPng, Buffer.from(png, 'base64').subarray(0, 20));
+  const {send: sendPng, observe: obsPng} = endpoint(); obsPng('1', 'image', truncatedPng);
+  assert.equal((await sendPng('get_image', {file: 'cached'})).status, 'failed');
+  const truncatedJpg = path.join(dir, 'trunc.jpg');
+  fs.writeFileSync(truncatedJpg, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]));
+  const {send: sendJpg, observe: obsJpg} = endpoint(); obsJpg('1', 'image', truncatedJpg);
+  assert.equal((await sendJpg('get_image', {file: 'cached'})).status, 'failed');
 });
 test('get_record 返回 WAV 原文，拒绝把 SILK 标成 WAV', async t => {
   const file = path.join(temp(t),'voice'); const {send,observe} = endpoint();

@@ -188,7 +188,7 @@ def request_scene_update(session_id: str, scene: Mapping[str, object], fresh: li
             {"role": "system", "content": scene_update_prompt()},
             {"role": "user", "content": dumps({"current": dict(scene), "new_lines": fresh}, ensure_ascii=False)},
         ],
-        "max_output_tokens": 1400,
+        "max_output_tokens": 4096,
         "reasoning": {"effort": "low"},
     }
     request = urllib.request.Request(
