@@ -262,6 +262,16 @@ try {
     }
     $processEnvironment["VIRTUAL_ENV"] = $VenvDirectory
     $processEnvironment["PATH"] = "$VenvScripts;$($processEnvironment['PATH'])"
+    $loopbackNoProxy = @("127.0.0.1", "localhost", "::1")
+    $existingNoProxy = @()
+    foreach ($key in @("NO_PROXY", "no_proxy")) {
+        if ($processEnvironment.ContainsKey($key) -and -not [string]::IsNullOrWhiteSpace($processEnvironment[$key])) {
+            $existingNoProxy += ($processEnvironment[$key] -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        }
+    }
+    $mergedNoProxy = @($loopbackNoProxy + $existingNoProxy | Select-Object -Unique) -join ","
+    $processEnvironment["NO_PROXY"] = $mergedNoProxy
+    $processEnvironment["no_proxy"] = $mergedNoProxy
     $environmentVariables = @($processEnvironment.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
 
     $cmdPath = Join-Path $env:SystemRoot "System32\cmd.exe"

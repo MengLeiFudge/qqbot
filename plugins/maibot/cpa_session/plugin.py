@@ -8,6 +8,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 import asyncio
+import os
 import sqlite3
 
 from maibot_sdk import API, Field, HookHandler, LLMProvider, MaiBotPlugin, PluginConfigBase
@@ -33,6 +34,23 @@ from .prefix_trace import PrefixTrace
 from .route_key import daily_cache_key
 from .time_context import place_source_times
 from .vision_cache import VisionCache, vision_cache_key
+
+
+_LOOPBACK_NO_PROXY = ("127.0.0.1", "localhost", "::1")
+
+
+def _ensure_loopback_no_proxy() -> None:
+    """避免 Windows 系统代理劫持发往本机 CPA (127.0.0.1) 的 httpx 请求。"""
+    existing = []
+    for key in ("NO_PROXY", "no_proxy"):
+        raw = os.environ.get(key, "")
+        for entry in raw.split(","):
+            item = entry.strip()
+            if item and item not in existing:
+                existing.append(item)
+    merged = ",".join(dict.fromkeys((*_LOOPBACK_NO_PROXY, *existing)))
+    os.environ["NO_PROXY"] = merged
+    os.environ["no_proxy"] = merged
 
 FOLLOWUP_WINDOW_SECONDS = 0.4
 STATIC_RULE_ORDER = (
@@ -326,6 +344,7 @@ class CPASessionPlugin(MaiBotPlugin):
             extra_params=extra,
             logical_turn_id=request.get("logical_turn_id") or uuid4().hex,
         )
+        _ensure_loopback_no_proxy()
         client = OpenAIResponsesClient(APIProvider.model_validate(request["api_provider"]))
         turn = (self._interruption.reply_turns if replyer else self._interruption.turns).get(session_id)
         try:
