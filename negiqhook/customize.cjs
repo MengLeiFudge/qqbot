@@ -74,6 +74,9 @@ const logFile =`)
     .replace('mediaRoots: [...new Set([resolveRepoPath(), os.homedir(), ...options.uiDirs])],',
       "mediaRoots: [...new Set([resolveRepoPath(), os.homedir(), ...(options.instance ? [path.resolve(options.instance, '..', 'data')] : []), ...(options.configFile ? [path.resolve(path.dirname(options.configFile), '..', 'data')] : []), ...options.uiDirs])],")
     .replace(/      const who = event.sender [^\n]*\n      logger.debug\(`event [^\n]*/, "      logger.debug('message', event.is_group ? 'group' : 'private');")],
+  'qqproto/protocols/onebot11/events.js': ['1c95f8567a1d45b51f857e6c1610fbfe72062bdbdd810a62d064cd4fea6311c0', s => s
+    .replace("      group_id: num(event.group_id),\n      user_id: senderUin",
+      "      group_id: num(event.group_id),\n      user_id: senderUin,\n      real_seq: str(event.sequence),\n      message_seq: num(event.sequence)")],
   'qqproto/protocols/onebot11/actions.js': ['370518850cc24c14906017f605ec036ec2f05c147f99bf84acf83382cf0ad5bb', s => s
     .replace("const { validFileName }", "const { getMedia, privateFile } = require('../../../../media.cjs');\nconst { validFileName }")
     .replace('    upload_private_file: async', `    get_image: params => getMedia(core, store, 'image', params),

@@ -178,6 +178,17 @@ test('9.9.38 仅静态识别，已验证构建与未知版本策略不变', () =
   assert.deepEqual(TESTED_QQ_VERSIONS,['9.9.36-53644','9.9.36-53489']);
   for (const v of TESTED_QQ_VERSIONS) assert.equal(assess(v).writesBlocked,false);
 });
+test('群消息事件透传 real_seq 与 message_seq 供群固定指令认领', () => {
+  const { toMessageEvent } = require('./source/qqproto/protocols/onebot11/events');
+  const store = new Store(); store.self = { uin: '1443944862' };
+  const unique = { createUniqueMsgId: () => 42 };
+  const out = toMessageEvent({
+    type: 'message', is_group: true, group_id: '1163635014', message_id: 'm1', sequence: '98765',
+    sender: { uin: '10001', nick: 'tester' }, elements: [{ type: 'text', data: { text: '签到' } }]
+  }, { store, unique });
+  assert.equal(out.real_seq, '98765');
+  assert.equal(out.message_seq, 98765);
+});
 test('调试日志不含消息正文或错误原文', async () => {
   assert.doesNotMatch(source('qqproto/index.js'),/logger.debug\(.*raw_message/);
   const {send,logs,core} = endpoint(); core.call = async () => {throw Error('敏感原文');};
