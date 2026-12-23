@@ -52,21 +52,13 @@ def _header_end(items: list[Item], static_rules: tuple[str, ...]) -> int:
 
 
 def order_request(items: list[Item], *, replyer: bool, static_rules: tuple[str, ...]) -> list[Item]:
-    """固定规则在历史之前，Replyer 的本轮参考放在真实聊天之后。"""
+    """固定规则在历史之前；Replyer 参考后置交由 MaiBot 1.5 原生模板处理，这里仅处理 Planner 延迟工具清单。"""
+    if replyer:
+        return items
     first = _header_end(items, static_rules)
     if not first:
         return items
     body = items[first:]
-    if replyer:
-        if any(item.get("item_type") in TOOL_ITEMS for item in body):
-            return items
-        history = []
-        references = []
-        for item in body:
-            target = history if message_id(item) or item.get("item_type") == "AssistantMessageItem" else references
-            target.append(item)
-        return [*items[:first], *history, *references]
-
     for index, item in enumerate(body):
         parts = item.get("parts") or ()
         if item.get("item_type") != "UserMessageItem" or len(parts) != 1:
