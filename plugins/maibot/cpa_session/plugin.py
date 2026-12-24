@@ -10,6 +10,7 @@ from uuid import uuid4
 import asyncio
 import os
 import sqlite3
+import time
 
 from maibot_sdk import API, Field, HookHandler, LLMProvider, MaiBotPlugin, PluginConfigBase
 from maibot_sdk.types import ErrorPolicy, HookMode, HookOrder
@@ -112,9 +113,26 @@ class CPASessionPlugin(MaiBotPlugin):
         self._instance_name = Path(__file__).resolve().parents[2].name
         self._interruption = ReplyInterruption()
         self._vision_cache: VisionCache | None = None
+        self._ext_heartbeat_task: asyncio.Task[None] | None = None
+
+    async def _ext_heartbeat_loop(self, heartbeat_path: Path) -> None:
+        """定期刷新扩展插件组存活时间戳，供核心组看门狗检测 Runner 失联。"""
+        while True:
+            try:
+                heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
+                heartbeat_path.write_text(f"{time.time():.3f}\n", encoding="utf-8")
+            except OSError:
+                pass
+            await asyncio.sleep(15)
 
     async def on_load(self) -> None:
         """报告本地 Provider 已就绪，不在加载时调用模型。"""
+        instance_root = Path(__file__).resolve().parents[2]
+        heartbeat_path = instance_root / ".runtime" / "ext_runner.heartbeat"
+        if self._ext_heartbeat_task is None or self._ext_heartbeat_task.done():
+            self._ext_heartbeat_task = asyncio.create_task(
+                self._ext_heartbeat_loop(heartbeat_path), name="cpa_session.ext_heartbeat",
+            )
         cache = VisionCache(Path(__file__).resolve().parents[3] / "data/shared/vlm_cache.sqlite3", self.ctx.logger)
         try:
             await asyncio.to_thread(cache.initialize)
@@ -124,6 +142,14 @@ class CPASessionPlugin(MaiBotPlugin):
             self._vision_cache = cache
             self.ctx.logger.info("四实例共享识图缓存已就绪")
         self.ctx.logger.info("CPA 会话透传已加载：client_type=cpa_responses")
+
+    async def on_unload(self) -> None:
+        """卸载时停止扩展组心跳任务。"""
+        task = self._ext_heartbeat_task
+        self._ext_heartbeat_task = None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def on_config_update(self, scope: str, config_data: dict[str, Any], version: str) -> None:
         """SDK 更新插件配置后报告版本，不维护额外配置副本。"""

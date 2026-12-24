@@ -178,7 +178,11 @@ class NapCatTransportClient:
 
             try:
                 async with ClientSession(headers=self._build_headers(server_config), timeout=timeout) as session:
-                    async with session.ws_connect(ws_url, heartbeat=server_config.heartbeat_interval or None) as ws:
+                    async with session.ws_connect(
+                        ws_url,
+                        heartbeat=server_config.heartbeat_interval or None,
+                        max_msg_size=64 * 1024 * 1024,
+                    ) as ws:
                         self._ws = ws
                         self._logger.info(f"NapCat 适配器已连接: {ws_url}")
                         disconnect_reason = await self._receive_loop(ws)

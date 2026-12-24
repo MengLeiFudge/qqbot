@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sqlite3
+import subprocess
 import time
 import tomllib
 from contextlib import closing
@@ -14,6 +16,10 @@ from pathlib import Path
 GRACE = 90
 RECOVERY = 60
 COOLDOWN = 1800
+EXT_BOOT_GRACE = 180
+EXT_STALE_SEC = 150
+EXT_HEAL_COOLDOWN = 600
+EXT_HEAL_MAX_PER_HOUR = 3
 NAMES = {"yunqi": "云栖", "yelin": "夜凛", "lanling": "蓝铃", "fengling": "风铃"}
 REASONS = {
     "lost": "OneBot 连接持续中断",
@@ -137,6 +143,93 @@ class HealthStore:
                 db.execute("UPDATE health SET result=? WHERE target=? AND last_claim=?", (result, key, stamp))
 
 
+class ExtRunnerWatchdog:
+    """在核心插件组内监视本机扩展插件组存活状态，失联时仅重启 MaiBot 后端不碰 QQ/NegiQhook。"""
+
+    def __init__(self, instance: Path, target: str, logger):
+        self.instance = instance
+        self.root = instance.parent
+        self.target = target
+        self.logger = logger
+        self.started_at = time.time()
+        self.heartbeat_path = instance / ".runtime" / "ext_runner.heartbeat"
+        self.heal_state_path = instance / ".runtime" / "ext_heal.json"
+        self.alerted_outage = False
+        self.last_trigger = 0.0
+
+    def _read_heartbeat(self) -> float:
+        try:
+            return float(self.heartbeat_path.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            return 0.0
+
+    def _recent_heals(self, now: float) -> list[float]:
+        try:
+            data = json.loads(self.heal_state_path.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return [float(t) for t in data if isinstance(t, (int, float)) and 0 <= now - float(t) < 3600]
+        except (OSError, ValueError, TypeError):
+            pass
+        return []
+
+    def _record_heal(self, history: list[float], now: float) -> None:
+        self.heal_state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.heal_state_path.write_text(json.dumps([*history, now]), encoding="utf-8")
+
+    def _spawn_maibot_restart(self) -> bool:
+        script = self.root / "scripts" / "frameworks" / "start-maibot.ps1"
+        if not script.is_file():
+            self.logger.error(f"扩展组自愈失败：缺少启动脚本 {script}")
+            return False
+        ps_cmd = (
+            "$s = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly; "
+            f"$c = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{script}\" -ProjectRoot \"{self.instance}\" -ForceRestart -SkipInstall'; "
+            "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ "
+            f"CommandLine = $c; CurrentDirectory = '{self.root}'; ProcessStartupInformation = $s "
+            "} | Out-Null"
+        )
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+            capture_output=True,
+            timeout=15,
+            creationflags=creationflags,
+        )
+        return proc.returncode == 0
+
+    def check(self, now: float, online: bool) -> str | None:
+        if now - self.started_at < EXT_BOOT_GRACE:
+            return None
+        last_hb = self._read_heartbeat()
+        if last_hb > 0 and now - last_hb <= EXT_STALE_SEC:
+            self.alerted_outage = False
+            return None
+        if not online or now - self.last_trigger < EXT_HEAL_COOLDOWN:
+            return None
+        history = self._recent_heals(now)
+        if history and now - history[-1] < EXT_HEAL_COOLDOWN:
+            return None
+        if len(history) >= EXT_HEAL_MAX_PER_HOUR:
+            if self.alerted_outage:
+                return None
+            self.alerted_outage = True
+            return (
+                f"异常提醒：{NAMES[self.target]} 扩展插件组持续失联，1 小时内已达自动重启上限"
+                f"（{EXT_HEAL_MAX_PER_HOUR} 次），当前 QQ 在线但无法回复，请人工检查。"
+            )
+        self.last_trigger = now
+        self._record_heal(history, now)
+        self.logger.warning(
+            f"{NAMES[self.target]} 扩展插件组心跳超时（超过 {EXT_STALE_SEC}s），"
+            "自动触发 MaiBot 后端重启以恢复（不重启 QQ/NegiQhook）"
+        )
+        if not self._spawn_maibot_restart():
+            if not self.alerted_outage:
+                self.alerted_outage = True
+                return f"异常提醒：{NAMES[self.target]} 扩展插件组失联且自动重启拉起失败，请人工检查。"
+        return None
+
+
 class HealthMonitor:
     def __init__(self, transport, logger):
         self.transport = transport
@@ -192,6 +285,7 @@ class HealthMonitor:
             self.logger.error(f"掉线监控初始化失败：{type(exc).__name__}")
             return
         warned = False
+        ext_watchdog = ExtRunnerWatchdog(instance, target, self.logger)
         while True:
             try:
                 owner = self._owner(instance, ids)
@@ -213,6 +307,11 @@ class HealthMonitor:
                     await asyncio.to_thread(store.finish, key, now, "sent" if ok else "rejected")
                     if not ok:
                         self.logger.warning(f"{NAMES[key]}的掉线提醒被协议端拒绝")
+                ext_alert = await asyncio.to_thread(ext_watchdog.check, now, self.online)
+                if ext_alert and owner and self.online:
+                    await self.transport.call_action("send_private_msg", {
+                        "user_id": int(owner), "message": [{"type": "text", "data": {"text": ext_alert}}],
+                    })
             except Exception as exc:
                 self.logger.warning(f"掉线监控或通知失败：{type(exc).__name__}")
             await asyncio.sleep(5)
